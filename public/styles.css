@@ -3678,5 +3678,59 @@ button[onclick*="delete"] {
   border-color: #3b82f6 !important;
 }
 
+/* Responsive enhancements for Member Directory table */
+#membersDirectoryTab .sheet-table-wrapper {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  width: 100% !important;
+}
+#membersDirectoryTab .cashbook-sheet-table {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  table-layout: auto !important;
+}
+#membersDirectoryTab .cashbook-sheet-table th,
+#membersDirectoryTab .cashbook-sheet-table td {
+  padding: 6px 8px !important;
+}
+#membersDirectoryTab .cashbook-sheet-table th:first-child,
+#membersDirectoryTab .cashbook-sheet-table td:first-child {
+  width: 60px !important;
+  white-space: nowrap !important;
+}
+#membersDirectoryTab .cashbook-sheet-table td:nth-child(2) {
+  white-space: nowrap !important;
+}
+#membersDirectoryTab .cashbook-sheet-table td:nth-child(3) {
+  white-space: normal !important;
+  word-break: break-word !important;
+  max-width: 260px !important;
+}
+#membersDirectoryTab .cashbook-sheet-table td:nth-child(4) {
+  white-space: nowrap !important;
+  width: 120px !important;
+}
+#membersDirectoryTab .cashbook-sheet-table td:nth-child(5) {
+  white-space: nowrap !important;
+  width: 75px !important;
+}
+#membersDirectoryTab .cashbook-sheet-table td:last-child {
+  white-space: nowrap !important;
+  width: 160px !important;
+}
+
+@media (max-width: 900px) {
+  .hide-on-mobile {
+    display: none !important;
+  }
+  #membersDirectoryTab .cashbook-sheet-table th,
+  #membersDirectoryTab .cashbook-sheet-table td {
+    padding: 6px 6px !important;
+    font-size: 0.8rem;
+  }
+}
+
+
 
 

@@ -584,5 +584,32 @@ const API = {
   // Public document verification
   async verifyPublic(code) {
     return this.request(`/public/verify/${encodeURIComponent(code)}`);
+  },
+
+  // WhatsApp Automation
+  async getWhatsAppStatus() {
+    return this.request('/whatsapp/status');
+  },
+
+  async connectWhatsApp() {
+    return this.request('/whatsapp/connect', { method: 'POST' });
+  },
+
+  async disconnectWhatsApp() {
+    return this.request('/whatsapp/disconnect', { method: 'POST' });
+  },
+
+  async sendWhatsAppImage(phone, imageBase64, caption, fileName) {
+    return this.request('/whatsapp/send-image', {
+      method: 'POST',
+      body: JSON.stringify({ phone, imageBase64, caption, fileName })
+    });
+  },
+
+  async sendWhatsAppText(phone, text) {
+    return this.request('/whatsapp/send-text', {
+      method: 'POST',
+      body: JSON.stringify({ phone, text })
+    });
   }
 };

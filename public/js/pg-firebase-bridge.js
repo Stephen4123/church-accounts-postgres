@@ -137,7 +137,39 @@
           if (data.members) store.members = data.members;
           if (data.bank_transactions) store.bank_transactions = data.bank_transactions;
           if (data.opening_balances) store.opening_balances = data.opening_balances;
-          if (data.users) store.users = data.users;
+          if (data.users && Array.isArray(data.users)) {
+            store.users = data.users;
+            try {
+              const authStored = localStorage.getItem('church_auth');
+              if (authStored) {
+                const activeAuth = JSON.parse(authStored);
+                const matchedUser = data.users.find(u =>
+                  (u.email && activeAuth.email && u.email.toLowerCase().trim() === activeAuth.email.toLowerCase().trim()) ||
+                  String(u.id) === String(activeAuth.uid) ||
+                  String(u._docId) === String(activeAuth.uid)
+                );
+                if (matchedUser) {
+                  const pUrl = matchedUser.photoUrl || matchedUser.photo_url || '';
+                  const uName = matchedUser.name || activeAuth.name || '';
+                  const uRole = matchedUser.role || activeAuth.role || '';
+                  activeAuth.photoUrl = pUrl;
+                  activeAuth.photo_url = pUrl;
+                  activeAuth.name = uName;
+                  activeAuth.role = uRole;
+                  localStorage.setItem('church_auth', JSON.stringify(activeAuth));
+                  if (typeof window.updateUserAvatarUI === 'function') {
+                    window.updateUserAvatarUI(pUrl, uName);
+                  }
+                  const sInfo = document.getElementById('sidebarUserInfo');
+                  const sRole = document.getElementById('sidebarUserRole');
+                  if (sInfo && uName) sInfo.innerText = uName;
+                  if (sRole && uRole) sRole.innerText = uRole;
+                }
+              }
+            } catch (authSyncErr) {
+              console.warn('[PG Bridge] Error reconciling active user auth:', authSyncErr);
+            }
+          }
           if (data.settings) store.settings = { ...store.settings, ...data.settings };
           if (data.suspense_transactions) store.suspense_transactions = data.suspense_transactions;
           if (data.categories) {

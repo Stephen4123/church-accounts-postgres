@@ -1,7 +1,15 @@
 node_modules/
 dist/
 .env
+.env.*
+!.env.example
+*.env
+*.pem
+*.key
 .DS_Store
 npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
 data/
 scratch/
+*.log

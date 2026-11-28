@@ -14,6 +14,8 @@ import reportsRoutes from './routes/reports.routes';
 import settingsRoutes from './routes/settings.routes';
 import publicRoutes from './routes/public.routes';
 import syncRoutes from './routes/sync.routes';
+import whatsappRoutes from './routes/whatsapp.routes';
+import { whatsappService } from './services/whatsapp.service';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -25,7 +27,15 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // Static frontend assets
 const publicPath = path.join(__dirname, '../public');
-app.use(express.static(publicPath));
+app.use(express.static(publicPath, {
+  etag: false,
+  maxAge: 0,
+  setHeaders: (res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+  }
+}));
 
 // API Endpoints
 app.use('/api/sync', syncRoutes);
@@ -40,6 +50,7 @@ app.use('/api/members', membersRoutes);
 app.use('/api/reports', reportsRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/public', publicRoutes);
+app.use('/api/whatsapp', whatsappRoutes);
 
 // Health check endpoint for Render
 app.get('/health', (req: Request, res: Response) => {
@@ -125,6 +136,13 @@ async function startServer() {
       console.log(`📁 Static files served from: ${publicPath}`);
       console.log(`🌐 Ready for Render Deployment with PostgreSQL`);
       console.log(`====================================================`);
+
+      // Initialize WhatsApp Web service in background
+      setTimeout(() => {
+        whatsappService.initialize().catch((err) => {
+          console.log('ℹ️ WhatsApp service standby (scan QR in Settings -> WhatsApp to connect):', err?.message);
+        });
+      }, 1500);
     });
   } catch (err: any) {
     console.error('❌ Failed to start server:', err.message);

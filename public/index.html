@@ -1635,11 +1635,11 @@
               <div id="bankAccountWrapper"
                 style="display: none; background: var(--bg-slate-50); padding: 15px; border-radius: 10px; border: 1px solid var(--border-slate-200); margin-bottom: 25px; gap: 20px; flex-wrap: wrap;">
                 <div style="display: flex; align-items: center; gap: 10px; flex: 1; min-width: 250px;">
-                  <label for="bankAccountSelect"
+                  <label for="bankAccountSelect" id="bankAccountLabel"
                     style="font-size: 0.9rem; font-weight: 700; color: var(--text-slate-600); margin: 0; white-space: nowrap;">Account:</label>
                   <div class="input-with-icon" style="width: 100%;">
                     <span class="icon">🏦</span>
-                    <select id="bankAccountSelect"
+                    <select id="bankAccountSelect" onchange="if(typeof onBankAccountChanged==='function')onBankAccountChanged()"
                       style="width: 100%; border: 1px solid var(--border-slate-300); border-radius: 8px; padding: 10px 14px; outline: none; background: var(--bg-white);">
                       <option value="State Bank of India">State Bank of India</option>
                       <option value="SBI Fixed Deposit">SBI Fixed Deposit</option>
@@ -1654,6 +1654,18 @@
                     <span class="icon">📁</span>
                     <select id="bankSubtypeSelect" onchange="onBankSubtypeChanged()"
                       style="width: 100%; border: 1px solid var(--border-slate-300); border-radius: 8px; padding: 10px 14px; outline: none; background: var(--bg-white);"></select>
+                  </div>
+                </div>
+
+                <!-- Destination Bank Account for Inter-Bank Transfer -->
+                <div id="targetBankAccountWrapper" style="display: none; align-items: center; gap: 10px; flex: 1; min-width: 250px;">
+                  <label for="targetBankAccountSelect"
+                    style="font-size: 0.9rem; font-weight: 700; color: #1e40af; margin: 0; white-space: nowrap;">To Bank:</label>
+                  <div class="input-with-icon" style="width: 100%;">
+                    <span class="icon">🔁</span>
+                    <select id="targetBankAccountSelect"
+                      style="width: 100%; border: 1.5px solid #93c5fd; border-radius: 8px; padding: 10px 14px; outline: none; background: #eff6ff; font-weight: 600; color: #1e3a8a;">
+                    </select>
                   </div>
                 </div>
               </div>
@@ -2018,6 +2030,15 @@
                       style="font-size: 0.9rem; font-weight: 700; color: var(--text-slate-600); margin: 0;">Type:</label>
                     <select id="edit_bankSubtypeSelect" onchange="onEditBankSubtypeChanged()"
                       style="padding: 10px 14px; border-radius: 9px; border: 1px solid var(--border-slate-300); font-size: 0.95rem; background: var(--bg-white); color: var(--text-slate-800);">
+                    </select>
+                  </div>
+
+                  <!-- Destination Bank Account for Edit Inter-Bank Transfer -->
+                  <div id="edit_targetBankAccountWrapper" style="display: none; align-items: center; gap: 10px;">
+                    <label for="edit_targetBankAccountSelect"
+                      style="font-size: 0.9rem; font-weight: 700; color: #1e40af; margin: 0;">To Bank:</label>
+                    <select id="edit_targetBankAccountSelect"
+                      style="padding: 10px 14px; border-radius: 9px; border: 1.5px solid #93c5fd; font-size: 0.95rem; background: #eff6ff; color: #1e3a8a; font-weight: 600;">
                     </select>
                   </div>
                 </div>
@@ -3362,6 +3383,10 @@
               style="background: none; border: none; border-bottom: 3px solid transparent; padding: 10px 16px; font-weight: 600; color: #64748b; cursor: pointer; font-size: 0.95rem; transition: color 0.2s; display: none; align-items: center; gap: 6px; white-space: nowrap;">
               👥 User Management
             </button>
+            <button id="btnSubTabWhatsApp" onclick="switchSettingsSubTab('whatsapp')"
+              style="background: none; border: none; border-bottom: 3px solid transparent; padding: 10px 16px; font-weight: 600; color: #64748b; cursor: pointer; font-size: 0.95rem; transition: color 0.2s; display: flex; align-items: center; gap: 6px; white-space: nowrap;">
+              🟢 WhatsApp Automation
+            </button>
           </div>
 
           <!-- TAB 1: CATEGORIES & DYNAMIC TABS -->
@@ -3829,6 +3854,99 @@
             </div>
           </div>
 
+          <!-- TAB 7: WHATSAPP AUTOMATION (1-CLICK RECEIPT SENDER) -->
+          <div id="settingsWhatsAppSubTab" style="display: none; flex-direction: column; gap: 24px; max-width: 950px;">
+            <!-- Header Banner -->
+            <div style="background: linear-gradient(135deg, #064e3b 0%, #065f46 100%); color: #fff; padding: 24px; border-radius: 14px; box-shadow: 0 4px 14px rgba(6, 78, 59, 0.15);">
+              <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+                <div>
+                  <h3 style="font-size: 1.35rem; font-weight: 800; margin: 0 0 6px 0; display: flex; align-items: center; gap: 10px;">
+                    <span style="font-size: 1.6rem;">🟢</span> WhatsApp Web Automation
+                  </h3>
+                  <div style="font-size: 0.9rem; opacity: 0.92; line-height: 1.5;">
+                    ഒറ്റ ക്ലിക്കിൽ WhatsApp Web വഴി പേയ്‌മെന്റ് റസീപ്റ്റുകളും വൗച്ചറുകളും PNG ചിത്രമായി അംഗങ്ങൾക്ക് നേരിട്ട് അയക്കാം. (1-Click Instant Receipt Dispatch without redirection)
+                  </div>
+                </div>
+                <div id="waStatusBadge" style="display: inline-flex; align-items: center; gap: 8px; background: rgba(255,255,255,0.18); border: 1px solid rgba(255,255,255,0.3); padding: 8px 16px; border-radius: 9999px; font-weight: 700; font-size: 0.9rem;">
+                  <span id="waStatusDot" style="width: 10px; height: 10px; border-radius: 50%; background: #fbbf24;"></span>
+                  <span id="waStatusText">Checking Status...</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Two-Column Cards: Connection & Instructions -->
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 20px;">
+              <!-- Left Card: WhatsApp QR & Connection -->
+              <div style="background: var(--bg-white); border: 1.5px solid var(--border-slate-300); border-radius: 14px; padding: 22px; display: flex; flex-direction: column; align-items: center; text-align: center; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05);">
+                <h4 style="font-size: 1.1rem; font-weight: 700; color: var(--text-slate-800); margin: 0 0 14px 0;">
+                  📱 Connect Your WhatsApp Web
+                </h4>
+                
+                <!-- QR Code Box / Connected Profile -->
+                <div id="waQrBox" style="width: 260px; height: 260px; border: 2px dashed #cbd5e1; border-radius: 12px; display: flex; align-items: center; justify-content: center; background: #f8fafc; margin-bottom: 16px; position: relative; overflow: hidden;">
+                  <div id="waQrPlaceholder" style="padding: 16px; color: #64748b; font-size: 0.88rem;">
+                    <div style="font-size: 2.2rem; margin-bottom: 8px;">📷</div>
+                    Click <strong>"Connect WhatsApp"</strong> below to generate a QR Code.
+                  </div>
+                  <img id="waQrImage" src="" alt="WhatsApp QR Code" style="display: none; width: 100%; height: 100%; object-fit: contain; padding: 8px; background: #fff;" />
+                  <div id="waConnectedState" style="display: none; flex-direction: column; align-items: center; justify-content: center; padding: 20px;">
+                    <div style="width: 70px; height: 70px; border-radius: 50%; background: #dcfce7; color: #15803d; font-size: 2.2rem; display: flex; align-items: center; justify-content: center; margin-bottom: 12px;">✓</div>
+                    <div style="font-weight: 800; font-size: 1.1rem; color: #166534;" id="waConnectedName">Connected</div>
+                    <div style="font-size: 0.95rem; color: #374151; font-weight: 600; margin-top: 4px;" id="waConnectedPhone">+91 ...</div>
+                    <div style="font-size: 0.78rem; color: #059669; margin-top: 8px; background: #ecfdf5; padding: 4px 10px; border-radius: 6px; font-weight: 600;">Active & Ready to send receipts</div>
+                  </div>
+                </div>
+
+                <!-- Action Buttons -->
+                <div style="display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; width: 100%;">
+                  <button type="button" id="btnConnectWA" onclick="triggerWhatsAppConnect()"
+                    style="background: #059669; color: #fff; border: none; padding: 10px 18px; border-radius: 8px; font-weight: 700; font-size: 0.9rem; cursor: pointer; display: flex; align-items: center; gap: 8px;">
+                    <span>🔄</span> Connect / Refresh QR
+                  </button>
+                  <button type="button" id="btnDisconnectWA" onclick="triggerWhatsAppDisconnect()"
+                    style="background: #ef4444; color: #fff; border: none; padding: 10px 18px; border-radius: 8px; font-weight: 700; font-size: 0.9rem; cursor: pointer; display: none; align-items: center; gap: 8px;">
+                    <span>🔌</span> Disconnect / Logout
+                  </button>
+                </div>
+              </div>
+
+              <!-- Right Card: Setup Guide & Test Message -->
+              <div style="display: flex; flex-direction: column; gap: 16px;">
+                <!-- Instructions -->
+                <div style="background: var(--bg-slate-50); border: 1px solid var(--border-slate-300); border-radius: 14px; padding: 18px;">
+                  <h4 style="font-size: 1rem; font-weight: 700; color: var(--text-slate-800); margin: 0 0 10px 0; display: flex; align-items: center; gap: 6px;">
+                    <span>📖</span> എങ്ങനെ കണക്ട് ചെയ്യാം? (Setup Instructions)
+                  </h4>
+                  <ol style="margin: 0; padding-left: 20px; font-size: 0.85rem; color: var(--text-slate-700); line-height: 1.6;">
+                    <li>നിങ്ങളുടെ മൊബൈൽ ഫോണിൽ <strong>WhatsApp</strong> ആപ്പ് തുറക്കുക.</li>
+                    <li>മുകളിൽ വലതുവശത്തുള്ള <strong>മൂന്ന് ഡോട്ടുകൾ (⋮)</strong> അല്ലെങ്കിൽ <strong>Settings</strong> തിരഞ്ഞെടുക്കുക.</li>
+                    <li><strong>Linked Devices</strong> (ലിങ്ക് ചെയ്‌ത ഉപകരണങ്ങൾ) ക്ലിക്ക് ചെയ്യുക.</li>
+                    <li><strong>Link a Device</strong> ടാപ്പ് ചെയ്ത് ഇടത് വശത്ത് കാണുന്ന QR കോഡ് ക്യാമറ ഉപയോഗിച്ച് സ്കാൻ ചെയ്യുക.</li>
+                    <li>സ്കാൻ ചെയ്തുകഴിഞ്ഞാൽ തത്സമയം <strong>"Connected"</strong> ആയി മാറും. ഇനി ഏത് റസീപ്റ്റും ഒരൊറ്റ ക്ലിക്കിൽ PNG ആയി അയക്കാം!</li>
+                  </ol>
+                </div>
+
+                <!-- Test Message Sender -->
+                <div style="background: var(--bg-white); border: 1.5px solid var(--border-slate-300); border-radius: 14px; padding: 18px;">
+                  <h4 style="font-size: 1rem; font-weight: 700; color: var(--text-slate-800); margin: 0 0 10px 0; display: flex; align-items: center; gap: 6px;">
+                    <span>🧪</span> Test WhatsApp Connection
+                  </h4>
+                  <div style="font-size: 0.82rem; color: var(--text-slate-600); margin-bottom: 12px;">
+                    കണക്ഷൻ ശരിയായി പ്രവർത്തിക്കുന്നുണ്ടോ എന്ന് ടെസ്റ്റ് ചെയ്യാൻ ഒരു വാട്സാപ്പ് നമ്പർ നൽകി ടെസ്റ്റ് മെസ്സേജ് അയക്കാം:
+                  </div>
+                  <div style="display: flex; gap: 8px;">
+                    <input type="text" id="waTestPhone" placeholder="Mobile Number (e.g. 9847012345)"
+                      style="flex: 1; padding: 9px 12px; border: 1px solid var(--border-slate-300); border-radius: 8px; font-size: 0.9rem;" />
+                    <button type="button" onclick="sendWhatsAppTestMessage()" id="btnSendTestWA"
+                      style="background: #2563eb; color: #fff; border: none; padding: 9px 16px; border-radius: 8px; font-weight: 700; font-size: 0.85rem; cursor: pointer; white-space: nowrap;">
+                      Send Test
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
         </div>
       </div>
     </div>
@@ -3932,7 +4050,7 @@
 
   <script>
     function switchSettingsSubTab(tab) {
-      const tabs = ['categories', 'banks', 'general', 'backup', 'sidebar', 'users'];
+      const tabs = ['categories', 'banks', 'general', 'backup', 'sidebar', 'users', 'whatsapp'];
       const targetTab = tabs.includes(tab) ? tab : 'categories';
 
       // Mapping button IDs and content section IDs
@@ -3942,7 +4060,8 @@
         general: { btn: 'btnSubTabGeneral', sec: 'settingsGeneralSubTab', display: 'flex' },
         backup: { btn: 'btnSubTabBackup', sec: 'settingsBackupSubTab', display: 'flex' },
         sidebar: { btn: 'btnSubTabSidebar', sec: 'settingsSidebarSubTab', display: 'flex' },
-        users: { btn: 'btnSubTabUsers', sec: 'settingsUsersSubTab', display: 'flex' }
+        users: { btn: 'btnSubTabUsers', sec: 'settingsUsersSubTab', display: 'flex' },
+        whatsapp: { btn: 'btnSubTabWhatsApp', sec: 'settingsWhatsAppSubTab', display: 'flex' }
       };
 
       tabs.forEach(t => {
@@ -3975,6 +4094,8 @@
         if (typeof renderSettingsTabOrderList === 'function') renderSettingsTabOrderList();
       } else if (targetTab === 'users') {
         if (typeof renderAdminUserList === 'function') renderAdminUserList();
+      } else if (targetTab === 'whatsapp') {
+        if (typeof loadWhatsAppSettingsStatus === 'function') loadWhatsAppSettingsStatus();
       }
     }
 
@@ -3993,7 +4114,7 @@
   <div id="printArea"></div>
 
   <!-- html2canvas for perfect identical image rendering -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <script src="js/html2canvas.min.js"></script>
 
   <!-- SheetJS Library for Excel Export (xlsx-js-style with styling support) -->
   <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
@@ -4030,9 +4151,12 @@
   </div>
 
   <!-- PostgreSQL Firestore Bridge (Connects 100% to local PostgreSQL Express API) -->
-  <script src="js/pg-firebase-bridge.js?v=202610210045"></script>
+  <script src="js/pg-firebase-bridge.js?v=202611281505"></script>
 
-  <script src="app.js?v=202610271615"></script>
+  <!-- WhatsApp Web Client -->
+  <script src="js/whatsapp-client.js?v=202611281505"></script>
+
+  <script src="app.js?v=202611281505"></script>
 
   <!-- COMBINED ENTRIES MODAL OVERLAY -->
   <div id="combinedEntriesModal" class="modal-overlay" style="display: none;">
@@ -4340,7 +4464,7 @@
         <button type="button" class="btn-action"
           style="background: #0284c7; color: var(--text-white); border: none; font-weight: 700; padding: 6px 14px; font-size: 0.82rem; display: inline-flex; align-items: center; gap: 4px;"
           onclick="copyReceiptShareLink()">🔗 Copy Link</button>
-        <button type="button" class="btn-action"
+        <button type="button" class="btn-action" id="btnShareRcptWA"
           style="background: #25d366; color: var(--text-white); border: none; font-weight: 700; padding: 6px 14px; font-size: 0.82rem; display: inline-flex; align-items: center; gap: 4px;"
           onclick="shareReceiptWhatsApp()">🟢 WhatsApp</button>
         <button type="button" class="btn-action"
@@ -4512,7 +4636,7 @@
         <button type="button" class="btn-action"
           style="background: #0284c7; color: var(--text-white); border: none; font-weight: 700; padding: 6px 14px; font-size: 0.82rem; display: inline-flex; align-items: center; gap: 4px;"
           onclick="copyPaymentVoucherShareLink()">🔗 Copy Link</button>
-        <button type="button" class="btn-action"
+        <button type="button" class="btn-action" id="btnShareVoucherWA"
           style="background: #25d366; color: var(--text-white); border: none; font-weight: 700; padding: 6px 14px; font-size: 0.82rem; display: inline-flex; align-items: center; gap: 4px;"
           onclick="sharePaymentVoucherWhatsApp()">🟢 WhatsApp</button>
         <button type="button" class="btn-action"

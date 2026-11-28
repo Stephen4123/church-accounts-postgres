@@ -114,8 +114,14 @@ router.get('/:code/ledger', authenticateToken, async (req: AuthenticatedRequest,
 // POST /api/members
 router.post('/', authenticateToken, requireRole(['Admin', 'Treasurer']), async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { member_code, name, phone, address, family_head, photo_url, status = 'Active', monthly_pledge = 0 } = req.body;
-    if (!name) {
+    const { member_code, name, first_name, initial_name, initial, phone, address, family_head, photo_url, status = 'Active', monthly_pledge = 0 } = req.body;
+    let finalFirstName = first_name || '';
+    let finalInitial = initial_name || initial || '';
+    let finalName = (name || '').trim();
+    if (!finalName && finalFirstName) {
+      finalName = finalInitial ? `${finalFirstName} ${finalInitial}`.trim() : finalFirstName;
+    }
+    if (!finalName) {
       return res.status(400).json({ success: false, message: 'Member name is required' });
     }
 
@@ -139,10 +145,10 @@ router.post('/', authenticateToken, requireRole(['Admin', 'Treasurer']), async (
 
     if (isPostgres()) {
       const result = await query(`
-        INSERT INTO members (member_code, name, phone, address, family_head, photo_url, status, monthly_pledge)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        INSERT INTO members (member_code, name, first_name, initial_name, phone, address, family_head, photo_url, status, monthly_pledge)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         RETURNING *
-      `, [code, name.trim(), phone || '', address || '', family_head || '', photo_url || '', status, monthly_pledge]);
+      `, [code, finalName, finalFirstName || finalName, finalInitial, phone || '', address || '', family_head || '', photo_url || '', status, monthly_pledge]);
 
       // Seed public member statement shareable link
       await query(`

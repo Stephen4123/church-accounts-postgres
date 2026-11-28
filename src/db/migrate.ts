@@ -49,6 +49,8 @@ export async function migrate(): Promise<void> {
         ALTER TABLE bank_book ADD COLUMN IF NOT EXISTS cash_id BIGINT DEFAULT NULL;
 
         ALTER TABLE members ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE;
+        ALTER TABLE members ADD COLUMN IF NOT EXISTS first_name VARCHAR(255) DEFAULT '';
+        ALTER TABLE members ADD COLUMN IF NOT EXISTS initial_name VARCHAR(100) DEFAULT '';
       `).catch((e) => console.warn('Column creation warning:', e.message));
 
       if (fs.existsSync(schemaPath)) {

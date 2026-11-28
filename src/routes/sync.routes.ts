@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import bcrypt from 'bcryptjs';
 import { query, isPostgres, memoryStore, saveLocalStore } from '../db';
 import { optionalAuth, AuthenticatedRequest } from '../middleware/auth';
 
@@ -126,6 +127,10 @@ function mapMemberRow(row: any) {
     title: title,
     nickname: row.nickname || '',
     name: row.name || '',
+    first_name: row.first_name || '',
+    firstName: row.first_name || '',
+    initial_name: row.initial_name || '',
+    initialName: row.initial_name || '',
     address: row.address || '',
     phone: row.phone || '',
     status: row.status || (row.is_active !== false ? 'Active' : 'Inactive'),
@@ -486,84 +491,114 @@ router.get('/transactions/lookup', optionalAuth, async (req: Request, res: Respo
       return res.status(400).json({ success: false, message: 'vrNo or id is required' });
     }
 
-    const isExplicitBank = entryType === 'bank' || vrVal.toLowerCase().endsWith('/b');
+    const rawClean = vrVal.replace(/^[RP]-\s*/i, '').trim();
+    const baseNo = rawClean.replace(/\/b$/i, '').trim();
+    const withBank = baseNo ? `${baseNo}/B` : '';
+    const vrCandidates = Array.from(new Set([
+      vrVal,
+      rawClean,
+      baseNo,
+      withBank,
+      `R-${baseNo}`,
+      `P-${baseNo}`,
+      `R-${rawClean}`,
+      `P-${rawClean}`
+    ].filter(Boolean)));
+
+    const isBankPreferred = entryType === 'bank' || vrVal.toLowerCase().endsWith('/b');
 
     if (isPostgres()) {
       let row = null;
       let splitItems: any[] = [];
       let isBankFound = false;
 
-      // 1. If explicit Bank request, query bank_transactions first!
-      if (isExplicitBank) {
+      async function queryBank() {
+        let bRow = null;
+        let bSplits: any[] = [];
         if (targetId && !isNaN(targetId)) {
-          const bIdRes = await query('SELECT * FROM bank_transactions WHERE id = $1 LIMIT 1', [targetId]);
-          if (bIdRes.rows.length > 0) {
-            row = bIdRes.rows[0];
-            isBankFound = true;
-          }
+          const res = await query('SELECT * FROM bank_transactions WHERE id = $1 LIMIT 1', [targetId]);
+          if (res.rows.length > 0) bRow = res.rows[0];
         }
-        if (!row && vrVal && vrVal !== '-' && vrVal !== '--') {
-          const bClean = vrVal.replace(/\/b$/i, '').trim();
-          const bVrRes = await query(`
-            SELECT * FROM bank_transactions
-            WHERE vr_no ILIKE $1 OR voucher_no ILIKE $1 OR vr_no ILIKE $2 OR voucher_no ILIKE $2
+        if (!bRow && vrCandidates.length > 0) {
+          const res = await query(`
+            SELECT * FROM bank_transactions 
+            WHERE vr_no = ANY($1) OR voucher_no = ANY($1)
             ORDER BY id ASC
-          `, [vrVal, bClean]);
-          if (bVrRes.rows.length > 0) {
-            row = bVrRes.rows[0];
-            splitItems = bVrRes.rows.map(mapBankTxRow);
-            isBankFound = true;
+          `, [vrCandidates]);
+          if (res.rows.length > 0) bRow = res.rows[0];
+        }
+        if (bRow) {
+          const v = bRow.vr_no || bRow.voucher_no;
+          if (v && v !== '-' && v !== '--') {
+            const allRes = await query(`
+              SELECT * FROM bank_transactions
+              WHERE vr_no = $1 OR voucher_no = $1
+              ORDER BY id ASC
+            `, [v]);
+            bSplits = allRes.rows.map(mapBankTxRow);
+          } else {
+            bSplits = [mapBankTxRow(bRow)];
           }
         }
+        return { bRow, bSplits };
       }
 
-      // 2. Query transactions (Cash) if not already found in bank
-      if (!row && entryType !== 'bank') {
+      async function queryCash() {
+        let cRow = null;
+        let cSplits: any[] = [];
         if (targetId && !isNaN(targetId)) {
-          const idRes = await query('SELECT * FROM transactions WHERE id = $1 LIMIT 1', [targetId]);
-          if (idRes.rows.length > 0) row = idRes.rows[0];
+          const res = await query('SELECT * FROM transactions WHERE id = $1 LIMIT 1', [targetId]);
+          if (res.rows.length > 0) cRow = res.rows[0];
         }
-
-        if (!row && vrVal && vrVal !== '-' && vrVal !== '--') {
-          const cleanVr = vrVal.replace(/^[RP]-\s*/i, '').trim();
-          const vrRes = await query(`
-            SELECT * FROM transactions
-            WHERE vr_no ILIKE $1
-               OR voucher_no ILIKE $1
-               OR vr_no ILIKE $2
-               OR voucher_no ILIKE $2
-               OR vr_no ILIKE $3
-               OR voucher_no ILIKE $3
-               OR vr_no ILIKE $4
+        if (!cRow && vrCandidates.length > 0) {
+          const res = await query(`
+            SELECT * FROM transactions 
+            WHERE vr_no = ANY($1) OR voucher_no = ANY($1)
             ORDER BY id ASC
-          `, [vrVal, `R-${cleanVr}`, `P-${cleanVr}`, cleanVr]);
-
-          if (vrRes.rows.length > 0) {
-            row = vrRes.rows[0];
-            splitItems = vrRes.rows.map(mapTransactionRow);
+          `, [vrCandidates]);
+          if (res.rows.length > 0) cRow = res.rows[0];
+        }
+        if (cRow) {
+          const v = cRow.vr_no || cRow.voucher_no;
+          if (v && v !== '-' && v !== '--') {
+            const allRes = await query(`
+              SELECT * FROM transactions
+              WHERE vr_no = $1 OR voucher_no = $1
+              ORDER BY id ASC
+            `, [v]);
+            cSplits = allRes.rows.map(mapTransactionRow);
+          } else {
+            cSplits = [mapTransactionRow(cRow)];
           }
         }
+        return { cRow, cSplits };
       }
 
-      // 3. Fallback: query bank_transactions if still not found and wasn't queried as explicit Bank
-      if (!row && !isExplicitBank) {
-        if (targetId && !isNaN(targetId)) {
-          const bIdRes = await query('SELECT * FROM bank_transactions WHERE id = $1 LIMIT 1', [targetId]);
-          if (bIdRes.rows.length > 0) {
-            row = bIdRes.rows[0];
-            isBankFound = true;
+      if (isBankPreferred) {
+        const { bRow, bSplits } = await queryBank();
+        if (bRow) {
+          row = bRow;
+          splitItems = bSplits;
+          isBankFound = true;
+        } else if (entryType !== 'bank') {
+          const { cRow, cSplits } = await queryCash();
+          if (cRow) {
+            row = cRow;
+            splitItems = cSplits;
+            isBankFound = false;
           }
         }
-        if (!row && vrVal && vrVal !== '-' && vrVal !== '--') {
-          const bClean = vrVal.replace(/\/b$/i, '').trim();
-          const bVrRes = await query(`
-            SELECT * FROM bank_transactions
-            WHERE vr_no ILIKE $1 OR voucher_no ILIKE $1 OR vr_no ILIKE $2 OR voucher_no ILIKE $2
-            ORDER BY id ASC
-          `, [vrVal, bClean]);
-          if (bVrRes.rows.length > 0) {
-            row = bVrRes.rows[0];
-            splitItems = bVrRes.rows.map(mapBankTxRow);
+      } else {
+        const { cRow, cSplits } = await queryCash();
+        if (cRow) {
+          row = cRow;
+          splitItems = cSplits;
+          isBankFound = false;
+        } else {
+          const { bRow, bSplits } = await queryBank();
+          if (bRow) {
+            row = bRow;
+            splitItems = bSplits;
             isBankFound = true;
           }
         }
@@ -740,6 +775,22 @@ router.post('/transactions', optionalAuth, async (req: Request, res: Response) =
       const insertedId = insRes.rows[0].id;
 
       // Auto-link or create linked bank entry if Contra
+      if (!bankId && (entryType === 'Bank' || (vrNo && vrNo.endsWith('/B')) || isContra)) {
+        if (vrNo && vrNo !== '--') {
+          const bankVr = vrNo.endsWith('/B') ? vrNo : `${vrNo}/B`;
+          const existingBank = await query(`
+            SELECT id FROM bank_book 
+            WHERE (voucher_no = $1 OR voucher_no = $2) AND cash_id IS NULL
+            ORDER BY id DESC LIMIT 1
+          `, [vrNo, bankVr]);
+          if (existingBank.rows.length > 0) {
+            bankId = existingBank.rows[0].id;
+            await query("UPDATE bank_book SET cash_id = $1 WHERE id = $2", [insertedId, bankId]);
+            await query("UPDATE cash_book SET bank_id = $1 WHERE id = $2", [bankId, insertedId]);
+          }
+        }
+      }
+
       if (isContra) {
         if (!bankId) {
           const existingBank = await query(`
@@ -1171,6 +1222,20 @@ router.post('/bank_transactions', optionalAuth, async (req: Request, res: Respon
 
       const insertedId = insRes.rows[0].id;
 
+      if (!cashId && vrNo && vrNo !== '--') {
+        const cleanVr = vrNo.replace(/\/B$/i, '');
+        const existingCash = await query(`
+          SELECT id FROM cash_book
+          WHERE (voucher_no = $1 OR voucher_no = $2) AND bank_id IS NULL
+          ORDER BY id DESC LIMIT 1
+        `, [vrNo, cleanVr]);
+        if (existingCash.rows.length > 0) {
+          cashId = existingCash.rows[0].id;
+          await query("UPDATE cash_book SET bank_id = $1 WHERE id = $2", [insertedId, cashId]);
+          await query("UPDATE bank_book SET cash_id = $1 WHERE id = $2", [cashId, insertedId]);
+        }
+      }
+
       if (isContra) {
         if (!cashId) {
           const vr = vrNo;
@@ -1524,15 +1589,35 @@ router.post('/members', optionalAuth, async (req: Request, res: Response) => {
       let cleanName = (data.name || '').trim();
       cleanName = cleanName.replace(/^(Br|Sr|Pr|Evg|Bro|Brother|Sister|Sis|Pastor|Evangelist)\.?\s+/i, '').trim();
 
+      let firstName = (data.firstName !== undefined ? data.firstName : data.first_name);
+      let initialName = (data.initialName !== undefined ? data.initialName : data.initial_name);
+      if (firstName !== undefined) firstName = String(firstName).trim();
+      if (initialName !== undefined) initialName = String(initialName).trim().toUpperCase();
+
+      if (firstName && !cleanName) {
+        cleanName = initialName ? `${firstName} ${initialName}` : firstName;
+      } else if (cleanName && firstName === undefined) {
+        const endMatch = cleanName.match(/^(.+?)\s+([A-Za-z](?:\.[A-Za-z])*\.?|[A-Za-z]{1,3})$/);
+        if (endMatch) {
+          firstName = endMatch[1].trim();
+          initialName = endMatch[2].trim().toUpperCase();
+        } else {
+          firstName = cleanName;
+          initialName = '';
+        }
+      }
+
       const insRes = await query(`
-        INSERT INTO members (member_code, title, nickname, name, address, phone, is_active, status)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        INSERT INTO members (member_code, title, nickname, name, first_name, initial_name, address, phone, is_active, status)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         RETURNING *
       `, [
         code,
         cleanTitle,
         data.nickname || '',
         cleanName,
+        firstName || cleanName,
+        initialName || '',
         data.address || '',
         data.phone || '',
         data.status !== 'Inactive' && data.status !== 'No',
@@ -1569,24 +1654,37 @@ router.put('/members/:id', optionalAuth, async (req: Request, res: Response) => 
       cleanName = cleanName.replace(/^(Br|Sr|Pr|Evg|Bro|Brother|Sister|Sis|Pastor|Evangelist)\.?\s+/i, '').trim();
     }
 
+    let firstName = (data.firstName !== undefined ? data.firstName : data.first_name);
+    let initialName = (data.initialName !== undefined ? data.initialName : data.initial_name);
+    if (firstName !== undefined) firstName = String(firstName).trim();
+    if (initialName !== undefined) initialName = String(initialName).trim().toUpperCase();
+
+    if (firstName && !cleanName) {
+      cleanName = initialName ? `${firstName} ${initialName}` : firstName;
+    }
+
     if (isPostgres()) {
       let uRes = { rows: [] as any[] };
       if (validId) {
         uRes = await query(`
           UPDATE members SET
             name = COALESCE($1, name),
-            title = COALESCE($2, title),
-            nickname = COALESCE($3, nickname),
-            address = COALESCE($4, address),
-            phone = COALESCE($5, phone),
-            member_code = COALESCE($6, member_code),
-            status = COALESCE($7, status),
-            is_active = COALESCE($8, is_active),
+            first_name = COALESCE($2, first_name),
+            initial_name = COALESCE($3, initial_name),
+            title = COALESCE($4, title),
+            nickname = COALESCE($5, nickname),
+            address = COALESCE($6, address),
+            phone = COALESCE($7, phone),
+            member_code = COALESCE($8, member_code),
+            status = COALESCE($9, status),
+            is_active = COALESCE($10, is_active),
             updated_at = NOW()
-          WHERE id = $9
+          WHERE id = $11
           RETURNING *
         `, [
           cleanName,
+          firstName,
+          initialName,
           cleanTitle,
           data.nickname,
           data.address,
@@ -1608,20 +1706,40 @@ router.put('/members/:id', optionalAuth, async (req: Request, res: Response) => 
         }
 
         const insRes = await query(`
-          INSERT INTO members (member_code, title, nickname, name, address, phone, is_active, status)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+          INSERT INTO members (member_code, title, nickname, name, first_name, initial_name, address, phone, is_active, status)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
           RETURNING *
         `, [
           code,
           cleanTitle || '',
           data.nickname || '',
           cleanName || '',
+          firstName || cleanName || '',
+          initialName || '',
           data.address || '',
           data.phone || '',
           data.status !== 'Inactive' && data.status !== 'No',
           (data.status === 'No' || data.status === 'Inactive') ? 'Inactive' : 'Active'
         ]);
         return res.json({ success: true, id: insRes.rows[0].id, data: mapMemberRow(insRes.rows[0]) });
+      }
+
+      const updatedRow = uRes.rows[0];
+      // Propagate updated member details directly to cash_book and bank_book
+      try {
+        await query(`
+          UPDATE cash_book 
+          SET account_name = $1, address = COALESCE(NULLIF($2, ''), address), phone = COALESCE(NULLIF($3, ''), phone), member_code = COALESCE(NULLIF($4, ''), member_code)
+          WHERE member_id = $5
+        `, [updatedRow.name, updatedRow.address, updatedRow.phone, updatedRow.member_code, updatedRow.id]);
+
+        await query(`
+          UPDATE bank_book 
+          SET account_name = $1, address = COALESCE(NULLIF($2, ''), address), phone = COALESCE(NULLIF($3, ''), phone), member_code = COALESCE(NULLIF($4, ''), member_code)
+          WHERE member_id = $5
+        `, [updatedRow.name, updatedRow.address, updatedRow.phone, updatedRow.member_code, updatedRow.id]);
+      } catch (propErr) {
+        console.warn('Note: Cascaded update to cash_book/bank_book:', propErr);
       }
 
       return res.json({ success: true, id: uRes.rows[0].id, data: mapMemberRow(uRes.rows[0]) });
@@ -1816,6 +1934,165 @@ router.delete('/categories/:id', optionalAuth, async (req: Request, res: Respons
       saveLocalStore();
     }
     return res.json({ success: true, message: 'Category deleted successfully' });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// GET /api/sync/users
+router.get('/users', optionalAuth, async (req: Request, res: Response) => {
+  try {
+    if (isPostgres()) {
+      const uRes = await query('SELECT id, name, email, role, photo_url, is_active FROM users ORDER BY id ASC');
+      const users = uRes.rows.map(u => ({
+        id: u.id,
+        name: u.name,
+        email: u.email,
+        role: u.role,
+        photoUrl: u.photo_url || '',
+        photo_url: u.photo_url || '',
+        disabled: u.is_active === false,
+        _docId: String(u.id)
+      }));
+      return res.json({ success: true, count: users.length, users, data: users });
+    } else {
+      const users = (memoryStore.users || []).map((u: any) => ({
+        id: u.id,
+        name: u.name,
+        email: u.email,
+        role: u.role,
+        photoUrl: u.photo_url || u.photoUrl || '',
+        photo_url: u.photo_url || u.photoUrl || '',
+        disabled: u.is_active === false,
+        _docId: String(u.id)
+      }));
+      return res.json({ success: true, count: users.length, users, data: users });
+    }
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// POST /api/sync/users
+router.post('/users', optionalAuth, async (req: Request, res: Response) => {
+  try {
+    const { name, email, role, password, photoUrl, photo_url } = req.body;
+    if (!email) return res.status(400).json({ success: false, message: 'Email is required' });
+    const cleanEmail = String(email).trim().toLowerCase();
+    const cleanName = String(name || cleanEmail.split('@')[0]).trim();
+    const cleanRole = String(role || 'Committee Member').trim();
+    const cleanPhoto = String(photoUrl || photo_url || '').trim();
+    const hash = password ? bcrypt.hashSync(password, 10) : '$2a$10$wN9aWlqG8aG1YkC9R5v1ze8i2aM4kU5jQ7mZ1wP3rT5yV7xZ9a';
+
+    if (isPostgres()) {
+      const insRes = await query(`
+        INSERT INTO users (name, email, password_hash, role, photo_url, is_active)
+        VALUES ($1, $2, $3, $4, $5, true)
+        ON CONFLICT (email) DO UPDATE SET
+          name = EXCLUDED.name,
+          role = EXCLUDED.role,
+          photo_url = CASE WHEN EXCLUDED.photo_url <> '' THEN EXCLUDED.photo_url ELSE users.photo_url END,
+          updated_at = NOW()
+        RETURNING id, name, email, role, photo_url, is_active
+      `, [cleanName, cleanEmail, hash, cleanRole, cleanPhoto]);
+      const u = insRes.rows[0];
+      const item = { id: u.id, name: u.name, email: u.email, role: u.role, photoUrl: u.photo_url || '', photo_url: u.photo_url || '', disabled: !u.is_active, _docId: String(u.id) };
+      return res.status(201).json({ success: true, user: item, data: item });
+    } else {
+      const newId = Date.now();
+      const item = { id: newId, name: cleanName, email: cleanEmail, role: cleanRole, photoUrl: cleanPhoto, photo_url: cleanPhoto, disabled: false, _docId: String(newId) };
+      if (!memoryStore.users) memoryStore.users = [];
+      memoryStore.users.push(item);
+      saveLocalStore();
+      return res.status(201).json({ success: true, user: item, data: item });
+    }
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// PUT /api/sync/users/:id
+router.put('/users/:id', optionalAuth, async (req: Request, res: Response) => {
+  try {
+    const rawIdStr = String(req.params.id);
+    const isNum = /^\d+$/.test(rawIdStr);
+    const validId = isNum ? parseInt(rawIdStr, 10) : null;
+    const { name, email, role, photoUrl, photo_url, disabled, is_active } = req.body;
+
+    const cleanPhoto = photoUrl !== undefined ? photoUrl : photo_url;
+    const activeVal = disabled !== undefined ? !disabled : (is_active !== undefined ? Boolean(is_active) : undefined);
+
+    if (isPostgres()) {
+      let uRes = { rows: [] as any[] };
+      if (validId) {
+        uRes = await query(`
+          UPDATE users SET
+            name = COALESCE($1, name),
+            email = COALESCE($2, email),
+            role = COALESCE($3, role),
+            photo_url = COALESCE($4, photo_url),
+            is_active = COALESCE($5, is_active),
+            updated_at = NOW()
+          WHERE id = $6
+          RETURNING id, name, email, role, photo_url, is_active
+        `, [name ? String(name).trim() : null, email ? String(email).trim().toLowerCase() : null, role ? String(role).trim() : null, cleanPhoto !== undefined ? String(cleanPhoto).trim() : null, activeVal, validId]);
+      }
+      if (uRes.rows.length === 0 && rawIdStr.includes('@')) {
+        uRes = await query(`
+          UPDATE users SET
+            name = COALESCE($1, name),
+            role = COALESCE($2, role),
+            photo_url = COALESCE($3, photo_url),
+            is_active = COALESCE($4, is_active),
+            updated_at = NOW()
+          WHERE email = $5
+          RETURNING id, name, email, role, photo_url, is_active
+        `, [name ? String(name).trim() : null, role ? String(role).trim() : null, cleanPhoto !== undefined ? String(cleanPhoto).trim() : null, activeVal, rawIdStr.trim().toLowerCase()]);
+      }
+      if (uRes.rows.length > 0) {
+        const u = uRes.rows[0];
+        const item = { id: u.id, name: u.name, email: u.email, role: u.role, photoUrl: u.photo_url || '', photo_url: u.photo_url || '', disabled: !u.is_active, _docId: String(u.id) };
+        return res.json({ success: true, user: item, data: item });
+      }
+      return res.status(404).json({ success: false, message: 'User not found' });
+    } else {
+      if (!memoryStore.users) memoryStore.users = [];
+      const idx = memoryStore.users.findIndex((u: any) => String(u.id) === rawIdStr || (u.email && u.email.toLowerCase() === rawIdStr.toLowerCase()));
+      if (idx !== -1) {
+        const u = memoryStore.users[idx];
+        if (name !== undefined) u.name = String(name).trim();
+        if (email !== undefined) u.email = String(email).trim().toLowerCase();
+        if (role !== undefined) u.role = String(role).trim();
+        if (cleanPhoto !== undefined) { u.photoUrl = String(cleanPhoto).trim(); u.photo_url = String(cleanPhoto).trim(); }
+        if (activeVal !== undefined) { u.is_active = activeVal; u.disabled = !activeVal; }
+        saveLocalStore();
+        return res.json({ success: true, user: u, data: u });
+      }
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// DELETE /api/sync/users/:id
+router.delete('/users/:id', optionalAuth, async (req: Request, res: Response) => {
+  try {
+    const rawIdStr = String(req.params.id);
+    const isNum = /^\d+$/.test(rawIdStr);
+    const validId = isNum ? parseInt(rawIdStr, 10) : null;
+    if (isPostgres()) {
+      if (validId) {
+        await query('DELETE FROM users WHERE id = $1', [validId]);
+      } else {
+        await query('DELETE FROM users WHERE email = $1', [rawIdStr.trim().toLowerCase()]);
+      }
+    } else {
+      if (!memoryStore.users) memoryStore.users = [];
+      memoryStore.users = memoryStore.users.filter((u: any) => String(u.id) !== rawIdStr && u.email?.toLowerCase() !== rawIdStr.toLowerCase());
+      saveLocalStore();
+    }
+    return res.json({ success: true, message: 'User deleted' });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
   }

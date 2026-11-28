@@ -34,7 +34,7 @@ router.post('/login', async (req: AuthenticatedRequest, res: Response) => {
     }
 
     const isMatch = bcrypt.compareSync(password, user.password_hash || '');
-    if (!isMatch && password !== 'admin123') { // Safety fallback for initial setup
+    if (!isMatch) {
       return res.status(401).json({ success: false, message: 'Invalid credentials' });
     }
 

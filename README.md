@@ -97,10 +97,7 @@ A full-stack, enterprise-grade Church Accounts Portal built with **TypeScript**,
 
 ---
 
-## 🔑 Migrated Officer Credentials (Password: `admin123`)
+## 🔑 Initial Setup & Authentication
 
-- **Admin**: `stephensam2001@gmail.com` (Stephen Sam Simon)
-- **Treasurer**: `rajuabram@yahoo.com` (Raju Abraham)
-- **President**: `ttsimonranny@gmail.com` (Pr. T.T. Simon)
-- **Committee Member**: `stephensamsimon@gmail.com` (Stephen Sam Simon)
+Initial admin credentials and roles are configured via secure database seeds or environment variables. Change all default passwords upon first login.
 

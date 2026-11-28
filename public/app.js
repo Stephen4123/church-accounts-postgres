@@ -46,14 +46,16 @@
       return originalRemoveEventListener.apply(window, arguments);
     };
   }
-})();
+}
+)();
 
 // Prevent mouse wheel from accidentally changing number inputs
 document.addEventListener("wheel", function (event) {
   if (document.activeElement.type === "number") {
     document.activeElement.blur();
   }
-}, { passive: false });
+}
+, { passive: false });
 
 // =========================================================================
 // ULTRA-HIGH PERFORMANCE 60FPS 3D MONEY & FINANCIAL ANIMATION SYSTEM
@@ -619,7 +621,8 @@ document.addEventListener("wheel", function (event) {
     });
     observer.observe(targetLogin, { attributes: true, attributeFilter: ['style', 'class'] });
   }
-})();// =========================================================================
+}
+)();// =========================================================================
 // HIGH-FIDELITY TACTILE AUDIO SYNTHESIZER ENGINE (Web Audio API)
 // Rich acoustic chimes, success harmonies, print tones & tactile feedback
 // Zero external MP3 downloads • Zero network latency • Enabled by Default
@@ -1581,17 +1584,22 @@ function formatPhotoUrl(url) {
   if (!url) return '';
 
   // Extract Google Drive ID if present (supports drive.google.com/file/d/ID/view, id=ID, /d/ID, etc.)
-  const match1 = url.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
-  if (match1 && match1[1]) {
-    return `https://lh3.googleusercontent.com/d/${match1[1]}`;
+  const driveMatch = url.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) ||
+                     url.match(/[?&]id=([a-zA-Z0-9_-]+)/) ||
+                     url.match(/\/d\/([a-zA-Z0-9_-]+)/);
+  if (driveMatch && driveMatch[1]) {
+    // lh3.googleusercontent.com/d/ID is Google's unblocked high-speed CDN for direct image embed without CORS/CORP block
+    return `https://lh3.googleusercontent.com/d/${driveMatch[1]}`;
   }
-  const match2 = url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
-  if (match2 && match2[1]) {
-    return `https://lh3.googleusercontent.com/d/${match2[1]}`;
+
+  // Dropbox direct link normalization
+  if (url.includes('dropbox.com')) {
+    return url.replace('www.dropbox.com', 'dl.dropboxusercontent.com').replace(/[?&]dl=0/, '').replace(/[?&]dl=1/, '');
   }
-  const match3 = url.match(/\/d\/([a-zA-Z0-9_-]+)/);
-  if (match3 && match3[1]) {
-    return `https://lh3.googleusercontent.com/d/${match3[1]}`;
+
+  // OneDrive direct link normalization
+  if (url.includes('1drv.ms') || (url.includes('onedrive.live.com') && url.includes('resid='))) {
+    return url.replace('redir?', 'download?');
   }
 
   return url;
@@ -1643,6 +1651,56 @@ function updateUserAvatarUI(photoUrl, name) {
   }
 }
 
+window.updateUserAvatarUI = updateUserAvatarUI;
+window.formatPhotoUrl = formatPhotoUrl;
+
+// Proactively fetches and synchronizes the active logged-in user's profile picture and details from DB
+function syncActiveUserProfile() {
+  if (!currentLoggedInUser || typeof db === 'undefined' || !db.collection) return;
+  const userIdentifier = currentLoggedInUser.email || currentLoggedInUser.uid || '';
+  if (!userIdentifier) return;
+
+  db.collection('users').get().then(snap => {
+    if (!snap || snap.empty) return;
+    let found = null;
+    snap.forEach(doc => {
+      const u = doc.data();
+      const docId = doc.id;
+      if (
+        (u.email && currentLoggedInUser.email && u.email.toLowerCase().trim() === currentLoggedInUser.email.toLowerCase().trim()) ||
+        String(docId) === String(currentLoggedInUser.uid) ||
+        String(u.id) === String(currentLoggedInUser.uid)
+      ) {
+        found = u;
+      }
+    });
+
+    if (found) {
+      const latestPhoto = found.photoUrl || found.photo_url || '';
+      const latestName = found.name || currentLoggedInUser.name || 'User';
+      const latestRole = found.role || currentLoggedInUser.role || 'Committee Member';
+
+      currentLoggedInUser.photoUrl = latestPhoto;
+      currentLoggedInUser.name = latestName;
+      currentLoggedInUser.role = latestRole;
+      currentUserRole = latestRole;
+
+      localStorage.setItem('church_auth', JSON.stringify({
+        ...currentLoggedInUser,
+        photoUrl: latestPhoto,
+        photo_url: latestPhoto
+      }));
+
+      const infoEl = document.getElementById('sidebarUserInfo');
+      const roleEl = document.getElementById('sidebarUserRole');
+      if (infoEl) infoEl.innerText = latestName;
+      if (roleEl) roleEl.innerText = latestRole;
+      updateUserAvatarUI(latestPhoto, latestName);
+    }
+  }).catch(e => console.warn('Note: Could not sync active user profile photo:', e));
+}
+window.syncActiveUserProfile = syncActiveUserProfile;
+
 function checkPersistedAuth() {
   const stored = localStorage.getItem('church_auth');
   if (stored) {
@@ -1652,11 +1710,16 @@ function checkPersistedAuth() {
         currentLoggedInUser = authData;
         currentUserRole = authData.role || 'Committee Member';
         const displayName = authData.name || (authData.email ? authData.email.split('@')[0] : 'User');
+        const userPhoto = authData.photoUrl || authData.photo_url || '';
         document.getElementById('sidebarUserInfo').innerText = displayName;
         document.getElementById('sidebarUserRole').innerText = currentUserRole;
-        updateUserAvatarUI(authData.photoUrl, displayName);
+        updateUserAvatarUI(userPhoto, displayName);
         applyRBACUI();
         showApp();
+
+        // Proactively refresh latest profile & photo from database
+        syncActiveUserProfile();
+
         return true;
       }
     } catch (e) { }
@@ -2707,11 +2770,17 @@ function populateCategorySelect(selectElement, mode, entryType, targetVal) {
     selectElement.value = currentVal;
   } else if (currentVal && currentVal.includes('|') && currentVal.split('|')[1]) {
     const subPart = currentVal.split('|')[1];
-    const matchSub = optionsList.find(t => t.val.includes('|' + subPart));
-    if (matchSub) selectElement.value = matchSub.val;
-    else if (optionsList.length > 0) selectElement.value = optionsList[0].val;
-  } else if (currentVal && optionsList.some(t => t.val.startsWith(currentVal.split('|')[0] + '|'))) {
-    const matchType = optionsList.find(t => t.val.startsWith(currentVal.split('|')[0] + '|'));
+    const matchSub = optionsList.find(t => t.val.toLowerCase().includes('|' + subPart.toLowerCase()));
+    if (matchSub) {
+      selectElement.value = matchSub.val;
+    } else {
+      const mainType = currentVal.split('|')[0];
+      const matchType = optionsList.find(t => t.val.toLowerCase().startsWith(mainType.toLowerCase() + '|'));
+      if (matchType) selectElement.value = matchType.val;
+      else if (optionsList.length > 0) selectElement.value = optionsList[0].val;
+    }
+  } else if (currentVal && optionsList.some(t => t.val.toLowerCase().startsWith(currentVal.split('|')[0].toLowerCase() + '|'))) {
+    const matchType = optionsList.find(t => t.val.toLowerCase().startsWith(currentVal.split('|')[0].toLowerCase() + '|'));
     selectElement.value = matchType ? matchType.val : optionsList[0].val;
   } else if (optionsList.length > 0) {
     selectElement.value = optionsList[0].val;
@@ -2793,6 +2862,69 @@ function getRawName(name, title) {
   return clean;
 }
 
+// Formats name as "First Name + Initial" (e.g. "C.A Mathew" -> "Mathew C.A", "A.C Thomas" -> "Thomas A.C")
+// Splits rawName into { firstName, initialName }
+function splitMemberFirstAndInitial(rawName) {
+  if (!rawName) return { firstName: '', initialName: '' };
+  let str = String(rawName).trim();
+  while (/^(Brother|Pastor|Sister|Evangelist|Bro|Sis|Br|Pr|Sr|Evg)\.?\s+/i.test(str)) {
+    str = str.replace(/^(Brother|Pastor|Sister|Evangelist|Bro|Sis|Br|Pr|Sr|Evg)\.?\s+/i, '').trim();
+  }
+  const endMatch = str.match(/^(.+?)\s+([A-Za-z]\.(?:[A-Za-z]\.)*|[A-Za-z]\.[A-Za-z]|[A-Z]{1,3}\.?)$/);
+  if (endMatch) {
+    const first = endMatch[1].trim();
+    let init = endMatch[2].trim().toUpperCase().replace(/\s+/g, '');
+    if (!init.includes('.') && init.length <= 3 && init.length > 1) {
+      init = init.split('').join('.') + '.';
+    }
+    return { firstName: first, initialName: init };
+  }
+  const startMatch = str.match(/^([A-Za-z](?:\s*\.\s*[A-Za-z])*\.?|[A-Z]{1,3})\s+(.+)$/);
+  if (startMatch) {
+    let init = startMatch[1].replace(/\s+/g, '').toUpperCase();
+    const first = startMatch[2].trim();
+    if (init.includes('.') || (init.length <= 3 && first.length > 1)) {
+      if (!init.includes('.') && init.length > 1) {
+        init = init.split('').join('.') + '.';
+      }
+      return { firstName: first, initialName: init };
+    }
+  }
+  return { firstName: str, initialName: '' };
+}
+
+// Formats name as "First Name + Initial" (e.g. "C.A Mathew" -> "Mathew C.A", "A.C Thomas" -> "Thomas A.C")
+function formatFirstnameThenInitial(rawName) {
+  if (!rawName) return '';
+  const parsed = splitMemberFirstAndInitial(rawName);
+  return parsed.initialName ? `${parsed.firstName} ${parsed.initialName}` : parsed.firstName;
+}
+
+
+// Bulletproof title and name cleaner for Subscriptions Tab: guarantees ONLY "Br.", "Pr.", "Sr.", "Evg."
+function formatSubscriptionCleanName(raw) {
+  if (!raw) return '';
+  let str = String(raw).trim();
+
+  let title = 'Br.';
+  if (/^Pastor\b|^Pr\.?\b/i.test(str)) {
+    title = 'Pr.';
+  } else if (/^Sister\b|^Sr\.?\b|^Sis\.?\b/i.test(str)) {
+    title = 'Sr.';
+  } else if (/^Evangelist\b|^Evg\.?\b/i.test(str)) {
+    title = 'Evg.';
+  } else if (/^Brother\b|^Br\.?\b|^Bro\.?\b/i.test(str)) {
+    title = 'Br.';
+  }
+
+  while (/^(Brother|Pastor|Sister|Evangelist|Bro|Sis|Br|Pr|Sr|Evg)\.?\s+/i.test(str)) {
+    str = str.replace(/^(Brother|Pastor|Sister|Evangelist|Bro|Sis|Br|Pr|Sr|Evg)\.?\s+/i, '').trim();
+  }
+
+  str = formatFirstnameThenInitial(str);
+  return `${title} ${str}`;
+}
+
 function getPrefixForTitle(title) {
   const t = normalizeTitle(title);
   return t ? `${t} ` : '';
@@ -2800,11 +2932,22 @@ function getPrefixForTitle(title) {
 
 function formatMemberDisplayName(name, title = '', includeNickname = false, nickname = '') {
   if (!name) return '';
-  const orig = String(name).trim();
+  let orig = String(name).trim();
+
+  // Strip redundant double honorifics e.g. "Brother Br.", "Pastor Pr.", "Sister Sr."
+  orig = orig.replace(/^Brother\s+Br\.?\s*/i, 'Br. ')
+    .replace(/^Pastor\s+Pr\.?\s*/i, 'Pr. ')
+    .replace(/^Sister\s+Sr\.?\s*/i, 'Sr. ')
+    .replace(/^Evangelist\s+Evg\.?\s*/i, 'Evg. ')
+    .replace(/^Brother\s+/i, 'Br. ')
+    .replace(/^Pastor\s+/i, 'Pr. ')
+    .replace(/^Sister\s+/i, 'Sr. ')
+    .replace(/^Evangelist\s+/i, 'Evg. ');
+
   const lower = orig.toLowerCase();
   if (lower.startsWith('state bank') || lower.startsWith('sbi') || lower.startsWith('contra') ||
-      lower.startsWith('opening balance') || lower.startsWith('cash deposit') || lower.startsWith('cash withdrawal') ||
-      lower.startsWith('electricity') || lower.startsWith('interest') || lower.startsWith('bank charges')) {
+    lower.startsWith('opening balance') || lower.startsWith('cash deposit') || lower.startsWith('cash withdrawal') ||
+    lower.startsWith('electricity') || lower.startsWith('interest') || lower.startsWith('bank charges')) {
     return orig.replace(/\s*\([^)]*\)\s*$/, '').trim();
   }
 
@@ -2833,7 +2976,16 @@ function formatMemberDisplayName(name, title = '', includeNickname = false, nick
     else normTitle = 'Br.';
   }
 
-  let finalName = `${normTitle} ${raw}`;
+  let formattedRaw = raw;
+  if (foundMember && (foundMember.first_name || foundMember.firstName)) {
+    const fName = foundMember.first_name || foundMember.firstName;
+    const iName = foundMember.initial_name || foundMember.initialName || foundMember.initial || '';
+    formattedRaw = iName ? `${fName} ${iName}` : formatFirstnameThenInitial(fName || raw);
+  } else {
+    formattedRaw = formatFirstnameThenInitial(raw);
+  }
+
+  let finalName = `${normTitle} ${formattedRaw}`;
   if (includeNickname) {
     const nick = nickname || (foundMember ? foundMember.nickname : '');
     if (nick && nick.trim()) {
@@ -3116,8 +3268,8 @@ function resolveMemberAddress(tx) {
   const lowerAcc = acc.toLowerCase();
   // Skip non-member accounts
   if (lowerAcc.startsWith('state bank') || lowerAcc.startsWith('sbi') || lowerAcc.startsWith('contra') ||
-      lowerAcc.startsWith('opening balance') || lowerAcc.startsWith('cash deposit') || lowerAcc.startsWith('cash withdrawal') ||
-      lowerAcc.startsWith('electricity') || lowerAcc.startsWith('interest') || lowerAcc.startsWith('bank charges')) {
+    lowerAcc.startsWith('opening balance') || lowerAcc.startsWith('cash deposit') || lowerAcc.startsWith('cash withdrawal') ||
+    lowerAcc.startsWith('electricity') || lowerAcc.startsWith('interest') || lowerAcc.startsWith('bank charges')) {
     return '';
   }
 
@@ -3194,7 +3346,7 @@ function isTxMatchingMember(tx, mName, mAddr = '') {
   // If no accountName on bank transaction, check if description starts with or includes member name
   if (!rawTxName && txDesc) {
     if (txDesc.startsWith(targetName) || txDesc.includes(' - ' + targetName) || txDesc.includes(targetName + ' - ') ||
-        (cleanTarget && (txDesc.startsWith(cleanTarget) || txDesc.includes(' - ' + cleanTarget) || txDesc.includes(cleanTarget + ' - ')))) {
+      (cleanTarget && (txDesc.startsWith(cleanTarget) || txDesc.includes(' - ' + cleanTarget) || txDesc.includes(cleanTarget + ' - ')))) {
       rawTxName = targetName;
     }
   }
@@ -3254,37 +3406,39 @@ function markAllTabsDirty() {
 }
 
 function renderTabContent(tabId) {
+  if (!tabId) return;
   const activeTab = document.getElementById(tabId);
   if (tabId.startsWith('dynamicTab_')) {
     if (activeTab) {
       const typeName = activeTab.getAttribute('data-type');
-      if (typeName) renderDynamicTabTable(typeName);
+      if (typeName && typeof renderDynamicTabTable === 'function') renderDynamicTabTable(typeName);
     }
   } else if (tabId === 'statementTab') {
-    renderDashboard();
+    if (typeof renderDashboard === 'function') renderDashboard();
   } else if (tabId === 'entryTab') {
     isEditMode = false;
     originalEditVrNo = "";
     if (typeof calculateNextVoucherNumbers === 'function') calculateNextVoucherNumbers();
     const currentMode = document.getElementById('txType') ? document.getElementById('txType').value : 'Receipt';
-    setMode(currentMode);
+    if (typeof setMode === 'function') setMode(currentMode);
   } else if (tabId === 'transactionsTab') {
-    renderRecentTransactions();
+    if (typeof renderRecentTransactions === 'function') renderRecentTransactions();
   } else if (tabId === 'bankBookTab') {
-    refreshBankBookData();
+    if (typeof renderBankBookTransactions === 'function') renderBankBookTransactions();
+    else if (typeof refreshBankBookData === 'function') refreshBankBookData();
   } else if (tabId === 'ledgerTab') {
-    populateLedgerSubtypeDropdown();
-    renderLedgerTabTable();
+    if (typeof populateLedgerSubtypeDropdown === 'function') populateLedgerSubtypeDropdown();
+    if (typeof renderLedgerTabTable === 'function') renderLedgerTabTable();
   } else if (tabId === 'membersDirectoryTab') {
-    renderMembersDirectoryTab();
+    if (typeof renderMembersDirectoryTab === 'function') renderMembersDirectoryTab();
   } else if (tabId === 'membersTab') {
-    renderMembersTab();
+    if (typeof renderMembersTab === 'function') renderMembersTab();
   } else if (tabId === 'offeringTab') {
-    renderOfferingTabTable();
+    if (typeof renderOfferingTabTable === 'function') renderOfferingTabTable();
   } else if (tabId === 'charityTab') {
-    renderCharityTabTable();
+    if (typeof renderCharityTabTable === 'function') renderCharityTabTable();
   } else if (tabId === 'otherIncomeTab') {
-    renderOtherIncomeTabTable();
+    if (typeof renderOtherIncomeTabTable === 'function') renderOtherIncomeTabTable();
   } else if (tabId === 'subscriptionsTab') {
     if (typeof renderSubscriptionsReport === 'function') renderSubscriptionsReport();
   } else if (tabId === 'memberStatementTab') {
@@ -3341,10 +3495,8 @@ function switchTab(tabId, fromHash = false) {
     if (sidebar) sidebar.classList.remove('open');
   }
 
-  // Render tab content if not already rendered or if entry tab
-  if (!renderedTabs.has(tabId) || tabId === 'entryTab') {
-    renderTabContent(tabId);
-  }
+  // Always invoke the exact render function for every page/tab so it loads exact, up-to-date content
+  renderTabContent(tabId);
 
   // Update Hash if not coming from hashchange
   if (!fromHash) {
@@ -3376,7 +3528,7 @@ function isGeneralBodyOrAnniversaryTx(tx) {
 
   // If explicitly categorized or typed as Monthly Meeting, it belongs to Monthly Meeting!
   if (t === 'monthly meeting' || c === 'monthly meeting' || s === 'monthly meeting' ||
-      t === 'monthlymeeting' || c === 'monthlymeeting' || s === 'monthlymeeting') {
+    t === 'monthlymeeting' || c === 'monthlymeeting' || s === 'monthlymeeting') {
     return false;
   }
 
@@ -3398,7 +3550,7 @@ function isMeetingTransaction(tx) {
 
   // If explicitly categorized or typed as Monthly Meeting:
   if (t === 'monthly meeting' || c === 'monthly meeting' || s === 'monthly meeting' ||
-      t === 'monthlymeeting' || c === 'monthlymeeting' || s === 'monthlymeeting') {
+    t === 'monthlymeeting' || c === 'monthlymeeting' || s === 'monthlymeeting') {
     return true;
   }
 
@@ -3774,7 +3926,7 @@ function renderLedgerTabTable() {
             <td><span class="badge" style="background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font-size: 0.72rem; font-weight: 600;">${badgeLabel}</span></td>
             <td class="num-col pmt-val" style="font-weight: 700; color: #b91c1c; text-align: right;">${formatCurrency(amtVal)}</td>
             <td style="text-align: center; white-space: nowrap;">
-              <button class="btn-action btn-table-action" style="background: #0f172a; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="openTransactionDetailModal('${cleanVr}')" title="View Details">👁️</button>
+              <button class="btn-action btn-table-action" style="background: #25d366; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="quickSendWhatsAppFromRow('${cleanVr}', '${tx.id || ''}', '${(tx.receipt && tx.receipt > 0 && !tx.payment) ? 'Receipt' : 'Payment'}', this)" title="${tx.whatsappSent ? 'Resend via WhatsApp' : 'Send via WhatsApp'}">${WA_ICON_SVG}${tx.whatsappSent ? ' <span title="Sent" style="font-size: 0.75rem;">✓</span>' : ''}</button>
               <button class="btn-action btn-table-action" style="background: #2563eb; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="loadEntryForEdit('${cleanVr}')" title="Edit Entry">✏️</button>
               ${(tx.receipt && tx.receipt > 0 && !tx.payment) ? `<button class="btn-action btn-table-action" style="background: #059669; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="openReceiptModalByVrNo('${cleanVr}')" title="Print Receipt">🧾</button>` : `<button class="btn-action btn-table-action" style="background: #dc2626; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="openPaymentVoucherModalByVrNo('${cleanVr}')" title="Print Voucher">🧾</button>`}
             </td>
@@ -3857,11 +4009,11 @@ function getMemberCode(memberName, memberAddr) {
   // 2. Fallback to direct name match if no address or not found with address
   const directObj = (typeof membersDataStore !== 'undefined' && Array.isArray(membersDataStore))
     ? membersDataStore.find(m => {
-        if (!m || !m.name) return false;
-        const mn = m.name.toLowerCase().trim();
-        const mr = typeof getRawName === 'function' ? getRawName(mn).toLowerCase() : mn;
-        return mn === memberName.toLowerCase().trim() || mr === cleanRaw;
-      })
+      if (!m || !m.name) return false;
+      const mn = m.name.toLowerCase().trim();
+      const mr = typeof getRawName === 'function' ? getRawName(mn).toLowerCase() : mn;
+      return mn === memberName.toLowerCase().trim() || mr === cleanRaw;
+    })
     : null;
   if (directObj && (directObj.member_code || directObj.code)) {
     return directObj.member_code || directObj.code;
@@ -3944,17 +4096,17 @@ function renderMembersDirectoryTab() {
         <td style="text-align: center;"><span style="background: ${statusObj.bg}; color: ${statusObj.color}; padding: 3px 8px; border-radius: 6px; font-size: 0.75rem; font-weight: 700;">${statusObj.text}</span></td>
         <td style="text-align: center; white-space: nowrap;" class="editor-only">
           <button class="btn-action btn-table-action" 
-            style="background: #0f172a; color: #ffffff; border: none; padding: 5px 10px; font-size: 0.78rem; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px;" 
+            style="background: #0f172a; color: #ffffff; border: none; padding: 5px 8px; font-size: 0.78rem; border-radius: 6px; display: inline-flex; align-items: center; gap: 3px;" 
             onclick="navigateToMemberDetails('${escapedName}', '${escapedAddr}')" 
-            title="View Member Details & Ledger">👁️ Details</button>
+            title="View Member Details & Ledger">👁️ <span class="hide-on-mobile">Details</span></button>
           <button class="btn-action btn-table-action" 
-            style="background: #2563eb; color: #ffffff; border: none; padding: 5px 10px; font-size: 0.78rem; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px;" 
+            style="background: #2563eb; color: #ffffff; border: none; padding: 5px 8px; font-size: 0.78rem; border-radius: 6px; display: inline-flex; align-items: center; gap: 3px;" 
             onclick="openEditMemberModal('${escapedDocId}', '${escapedRawName}', '${escapedAddr}', '${escapedPhone}', '${(m.status || 'Yes')}', '${escapedTitle}', '${escapedNickname}')" 
-            title="Edit Member">✏️ Edit</button>
+            title="Edit Member">✏️ <span class="hide-on-mobile">Edit</span></button>
           <button class="btn-action btn-table-action" 
-            style="background: #dc2626; color: #ffffff; border: none; padding: 5px 10px; font-size: 0.78rem; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px;" 
+            style="background: #dc2626; color: #ffffff; border: none; padding: 5px 8px; font-size: 0.78rem; border-radius: 6px; display: inline-flex; align-items: center; gap: 3px;" 
             onclick="deleteMemberFromDirectory('${escapedDocId}', '${escapedName}')" 
-            title="Delete Member">🗑️ Delete</button>
+            title="Delete Member">🗑️</button>
         </td>
       </tr>`;
   });
@@ -4050,8 +4202,8 @@ function filterMembersTabList() {
       let hasTx = false;
       if (hasDuplicates && normMAddr) {
         hasTx = activeNameAddrSet.has(mNameLower + '||' + normMAddr) ||
-                activeNameAddrSet.has(rawMName + '||' + normMAddr) ||
-                Array.from(activeNameAddrSet).some(k => (k.startsWith(mNameLower + '||') || k.startsWith(rawMName + '||')) && areAddressesMatching(k.split('||')[1], normMAddr));
+          activeNameAddrSet.has(rawMName + '||' + normMAddr) ||
+          Array.from(activeNameAddrSet).some(k => (k.startsWith(mNameLower + '||') || k.startsWith(rawMName + '||')) && areAddressesMatching(k.split('||')[1], normMAddr));
       } else {
         hasTx = activeMembersSet.has(mNameLower) || activeMembersSet.has(rawMName);
       }
@@ -4115,7 +4267,8 @@ function getMemberGroupedTransactions(mName, mAddrTarget = '') {
   const mTxList = [];
 
   // 1. Process General / Cash Book & Ledger transactions
-  (currentGeneralTxList || []).forEach(tx => {
+  const genList = (typeof customGenList !== 'undefined' && customGenList) ? customGenList : ((typeof currentGeneralTxList !== 'undefined' && currentGeneralTxList) ? currentGeneralTxList : []);
+  genList.forEach(tx => {
     if (isTxMatchingMember(tx, mName, mAddrTarget)) {
       const txId = String(tx.id || tx._docId || '').trim();
       if (txId && seenTxIds.has(txId)) return;
@@ -4326,7 +4479,7 @@ function selectMemberLedger(mName, mAddr = '') {
               <td><span class="badge" style="background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; font-size: 0.7rem; padding: 2px 5px;">${categoryName}</span></td>
               <td class="num-col ${isPayment ? 'exp-val' : 'rcpt-val'}" style="font-weight: 700;">${formatCurrencyNoDecimals(amt)}</td>
               <td style="text-align: center; white-space: nowrap;">
-                <button class="btn-action btn-table-action" style="background: #0f172a; color: #ffffff; border: none; margin-right: 2px;" onclick="openTransactionDetailModal('${cleanVr}', '${tx.id}', '${entryTypeParam}')" title="View Details">👁️</button>
+                <button class="btn-action btn-table-action" style="background: #25d366; color: #ffffff; border: none; margin-right: 2px; border-radius: 6px; padding: 4px 8px;" onclick="quickSendWhatsAppFromRow('${cleanVr}', '${tx.id}', '${!isPayment ? 'Receipt' : 'Payment'}', this)" title="${tx.whatsappSent ? 'Resend via WhatsApp' : 'Send via WhatsApp'}">${WA_ICON_SVG}${tx.whatsappSent ? ' <span title="Sent" style="font-size: 0.75rem;">✓</span>' : ''}</button>
                 <button class="btn-action btn-table-action" style="background: #2563eb; color: #ffffff; border: none; margin-right: 2px;" onclick="loadEntryForEdit('${cleanVr}', '${tx.id}', '${entryTypeParam}')" title="Edit Entry">✏️</button>
                 ${printBtnHtml}
               </td>
@@ -4397,10 +4550,11 @@ function deleteMemberFromDirectory(docId, name) {
 }
 
 function openEditMemberModal(docId, name, address, phone, status, title, nickname) {
+  let found = null;
   try {
     // 1. Fetch from membersDataStore if title or nickname are missing
     if (docId && typeof membersDataStore !== 'undefined' && Array.isArray(membersDataStore)) {
-      const found = membersDataStore.find(m => String(m.id) === String(docId) || String(m._docId) === String(docId));
+      found = membersDataStore.find(m => String(m.id) === String(docId) || String(m._docId) === String(docId));
       if (found) {
         if (!title && found.title) title = found.title;
         if (!nickname && found.nickname) nickname = found.nickname;
@@ -4422,10 +4576,36 @@ function openEditMemberModal(docId, name, address, phone, status, title, nicknam
     const normTitle = normalizeTitle(title);
     const rawName = getRawName(name, normTitle);
 
+    // Split rawName into First Name and Initial Name
+    let editFirstName = (found && (found.first_name || found.firstName)) ? (found.first_name || found.firstName) : rawName;
+    let editInitial = (found && (found.initial_name || found.initialName || found.initial)) ? (found.initial_name || found.initialName || found.initial) : '';
+    if (!editInitial) {
+      const parsed = splitMemberFirstAndInitial(rawName);
+      editFirstName = parsed.firstName;
+      editInitial = parsed.initialName;
+    }
+    if (false) {
+      if (false) {
+        if (false) {
+
+
+
+
+
+
+
+
+
+        }
+      }
+    }
+
     if (document.getElementById('editMemberDocId')) document.getElementById('editMemberDocId').value = docId || '';
     if (document.getElementById('editMemberOldName')) document.getElementById('editMemberOldName').value = name || '';
     if (document.getElementById('editMemberOldAddress')) document.getElementById('editMemberOldAddress').value = address || '';
     if (document.getElementById('editMemberTitle')) document.getElementById('editMemberTitle').value = normTitle || '';
+    if (document.getElementById('editMemberFirstName')) document.getElementById('editMemberFirstName').value = editFirstName || '';
+    if (document.getElementById('editMemberInitial')) document.getElementById('editMemberInitial').value = editInitial || '';
     if (document.getElementById('editMemberName')) document.getElementById('editMemberName').value = rawName || '';
     if (document.getElementById('editMemberNickname')) document.getElementById('editMemberNickname').value = nickname || '';
     if (document.getElementById('editMemberAddress')) document.getElementById('editMemberAddress').value = address || '';
@@ -4454,18 +4634,24 @@ function submitEditMember(e) {
   const oldName = document.getElementById('editMemberOldName') ? document.getElementById('editMemberOldName').value.trim() : '';
   const oldAddress = document.getElementById('editMemberOldAddress') ? document.getElementById('editMemberOldAddress').value.trim() : '';
 
+  const editFirstName = document.getElementById('editMemberFirstName') ? document.getElementById('editMemberFirstName').value.trim() : '';
+  const editInitial = document.getElementById('editMemberInitial') ? document.getElementById('editMemberInitial').value.trim() : '';
   const rawNewName = document.getElementById('editMemberName') ? document.getElementById('editMemberName').value.trim() : '';
+
+  const cleanFirst = getRawName(editFirstName || rawNewName);
+  const cleanInitials = editInitial ? editInitial.toUpperCase().replace(/\s+/g, '') : '';
+  const newName = cleanInitials ? `${cleanFirst} ${cleanInitials}` : cleanFirst;
+
   const newTitle = document.getElementById('editMemberTitle') ? document.getElementById('editMemberTitle').value : '';
   const normTitle = normalizeTitle(newTitle);
-  const cleanRawName = getRawName(rawNewName, normTitle);
-  const newName = cleanRawName;
+  const cleanRawName = newName;
   const newNickname = document.getElementById('editMemberNickname') ? document.getElementById('editMemberNickname').value.trim() : '';
 
   const newAddress = document.getElementById('editMemberAddress') ? document.getElementById('editMemberAddress').value.trim() : '';
   const newPhone = getFormattedPhoneToSave('editMemberPhone');
   const newStatus = document.getElementById('editMemberStatus') ? document.getElementById('editMemberStatus').value : 'Yes';
 
-  if (!rawNewName) { alert('Name is required.'); return; }
+  if (!cleanFirst) { alert('First Name is required.'); return; }
 
   const btn = document.getElementById('btnSubmitEditMember');
   if (btn) {
@@ -4483,10 +4669,10 @@ function submitEditMember(e) {
     : db.collection('members').where('name', '==', oldName).limit(1);
 
   const updateMemberPromise = docId
-    ? db.collection('members').doc(docId).update({ name: newName, title: normTitle, nickname: newNickname, address: newAddress, phone: newPhone, status: newStatus })
+    ? db.collection('members').doc(docId).update({ name: newName, first_name: cleanFirst, firstName: cleanFirst, initial_name: cleanInitials, initialName: cleanInitials, title: normTitle, nickname: newNickname, address: newAddress, phone: newPhone, status: newStatus })
     : db.collection('members').where('name', '==', oldName).get().then(snap => {
       if (!snap.empty) {
-        return snap.docs[0].ref.update({ name: newName, title: normTitle, nickname: newNickname, address: newAddress, phone: newPhone, status: newStatus });
+        return snap.docs[0].ref.update({ name: newName, first_name: cleanFirst, firstName: cleanFirst, initial_name: cleanInitials, initialName: cleanInitials, title: normTitle, nickname: newNickname, address: newAddress, phone: newPhone, status: newStatus });
       }
     });
 
@@ -4523,6 +4709,11 @@ function submitEditMember(e) {
           const mIdx = membersDataStore.findIndex(m => m && ((m._docId && m._docId === docId) || (m.name && m.name.toLowerCase() === oldName.toLowerCase())));
           if (mIdx !== -1) {
             membersDataStore[mIdx].name = newName;
+            membersDataStore[mIdx].first_name = cleanFirst;
+            membersDataStore[mIdx].firstName = cleanFirst;
+            membersDataStore[mIdx].initial_name = cleanInitials;
+            membersDataStore[mIdx].initialName = cleanInitials;
+            membersDataStore[mIdx].initial = cleanInitials;
             membersDataStore[mIdx].title = newTitle;
             membersDataStore[mIdx].nickname = newNickname;
             membersDataStore[mIdx].address = newAddress;
@@ -4537,15 +4728,30 @@ function submitEditMember(e) {
           membersDataStore.forEach(m => { if (m && m.name) activeMembersMap[m.name.toLowerCase()] = m.address; });
         }
 
-        // Update all in-memory transactions
-        if (nameChanged) {
-          [allTimeGeneralTxList, allTimeTxList].forEach(list => {
+        // Update all in-memory transactions (Cash Book, General List, and Bank Book)
+        if (nameChanged || addressChanged) {
+          const matchTxMember = (tx) => {
+            if (!tx) return false;
+            if (docId && (String(tx.memberId) === String(docId) || String(tx.member_id) === String(docId))) return true;
+            const aName = (tx.accountName || tx.name || '').trim().toLowerCase();
+            const oName = (oldName || '').trim().toLowerCase();
+            if (oName && (aName === oName || aName === 'br. ' + oName || aName === 'pr. ' + oName || aName === 'sr. ' + oName || aName === 'evg. ' + oName)) return true;
+            return false;
+          };
+
+          [allTimeGeneralTxList, allTimeTxList, allTimeBankBookList].forEach(list => {
             if (Array.isArray(list)) {
               list.forEach(tx => {
-                if (tx && (tx.accountName || '').trim().toLowerCase() === oldName.toLowerCase()) {
-                  tx.accountName = newName;
-                  if (addressChanged && (!tx.address || (tx.address || '').trim().toLowerCase() === oldAddress.toLowerCase())) {
+                if (matchTxMember(tx)) {
+                  if (nameChanged) {
+                    tx.accountName = newName;
+                    if (tx.name) tx.name = newName;
+                  }
+                  if (addressChanged) {
                     tx.address = newAddress;
+                  }
+                  if (newPhone) {
+                    tx.phone = newPhone;
                   }
                 }
               });
@@ -4554,6 +4760,9 @@ function submitEditMember(e) {
           if (typeof filterListByFY === 'function') {
             currentLoadedTxList = filterListByFY(allTimeTxList);
             currentGeneralTxList = filterListByFY(allTimeGeneralTxList);
+            if (typeof allTimeBankBookList !== 'undefined') {
+              loadedBankBookTransactions = filterListByFY(allTimeBankBookList);
+            }
           }
         }
 
@@ -4604,9 +4813,15 @@ function submitEditMember(e) {
         const txCount = nameChanged ? ' (all transactions updated)' : '';
         showAlert('✅ Member updated successfully!' + txCount, 'success');
 
+        if (typeof renderMembersDirectoryTab === 'function') renderMembersDirectoryTab();
         if (typeof renderMembersTab === 'function') renderMembersTab();
         if (typeof selectMemberLedger === 'function') selectMemberLedger(newName, newAddress);
         if (typeof renderRecentTransactions === 'function') renderRecentTransactions();
+        if (typeof renderBankBookTransactions === 'function') renderBankBookTransactions();
+        if (typeof renderSubscriptionsReport === 'function') renderSubscriptionsReport();
+        if (typeof renderDashboard === 'function') renderDashboard();
+        if (typeof renderLedgerTabTable === 'function') renderLedgerTabTable();
+        if (typeof renderActiveTabOnly === 'function') renderActiveTabOnly();
       } catch (e) {
         console.error("Error in submitEditMember post-save logic:", e);
         alert("Error syncing client-side update: " + e.message);
@@ -4696,7 +4911,130 @@ function updateEditMemberButtonsVisibility() {
   }
 }
 
-// (Redundant first definition of openAddMemberModal / submitNewMember removed to avoid duplication)
+// ============================================================
+// ADD NEW MEMBER FUNCTIONS
+// ============================================================
+function openAddMemberModal() {
+  const modal = document.getElementById('addMemberModal');
+  if (!modal) return;
+  const form = document.getElementById('addMemberForm');
+  if (form) form.reset();
+  if (document.getElementById('newMemberTitle')) document.getElementById('newMemberTitle').value = 'Br.';
+  if (document.getElementById('newMemberFirstName')) document.getElementById('newMemberFirstName').value = '';
+  if (document.getElementById('newMemberInitial')) document.getElementById('newMemberInitial').value = '';
+  if (document.getElementById('newMemberName')) document.getElementById('newMemberName').value = '';
+  if (document.getElementById('newMemberNickname')) document.getElementById('newMemberNickname').value = '';
+  if (document.getElementById('newMemberAddress')) document.getElementById('newMemberAddress').value = '';
+  if (document.getElementById('newMemberPhone')) document.getElementById('newMemberPhone').value = '';
+  if (document.getElementById('newMemberCountryCode')) document.getElementById('newMemberCountryCode').value = '+91';
+  if (document.getElementById('newMemberStatus')) document.getElementById('newMemberStatus').value = 'Yes';
+  modal.style.display = 'flex';
+}
+window.openAddMemberModal = openAddMemberModal;
+
+function closeAddMemberModal() {
+  const modal = document.getElementById('addMemberModal');
+  if (modal) modal.style.display = 'none';
+}
+window.closeAddMemberModal = closeAddMemberModal;
+
+async function submitNewMember(e) {
+  if (e && e.preventDefault) e.preventDefault();
+
+  const titleVal = document.getElementById('newMemberTitle') ? document.getElementById('newMemberTitle').value.trim() : 'Br.';
+  const firstName = document.getElementById('newMemberFirstName') ? document.getElementById('newMemberFirstName').value.trim() : '';
+  const initial = document.getElementById('newMemberInitial') ? document.getElementById('newMemberInitial').value.trim() : '';
+  const nickname = document.getElementById('newMemberNickname') ? document.getElementById('newMemberNickname').value.trim() : '';
+  const address = document.getElementById('newMemberAddress') ? document.getElementById('newMemberAddress').value.trim() : '';
+  const countryCode = document.getElementById('newMemberCountryCode') ? document.getElementById('newMemberCountryCode').value : '+91';
+  const rawPhone = document.getElementById('newMemberPhone') ? document.getElementById('newMemberPhone').value.trim() : '';
+  const phone = rawPhone ? (rawPhone.startsWith('+') ? rawPhone : `${countryCode} ${rawPhone}`) : '';
+  const status = document.getElementById('newMemberStatus') ? document.getElementById('newMemberStatus').value : 'Yes';
+
+  if (!firstName) {
+    showAlert('⚠️ Please enter the member first name.', 'error');
+    return;
+  }
+
+  // Format initials cleanly, e.g. "c.a" -> "C.A" or "CA" -> "C.A"
+  let cleanInitial = initial.toUpperCase().replace(/\s+/g, '');
+  if (cleanInitial && !cleanInitial.includes('.') && cleanInitial.length <= 4) {
+    cleanInitial = cleanInitial.split('').join('.') + '.';
+  }
+
+  // Format canonical name as: First Name + Initial Name (e.g. "Mathew C.A")
+  const canonicalName = cleanInitial ? `${firstName} ${cleanInitial}` : firstName;
+  const normTitle = normalizeTitle(titleVal) || 'Br.';
+
+  const btn = document.getElementById('btnSubmitMember');
+  if (btn) {
+    btn.disabled = true;
+    btn.innerText = 'Saving...';
+  }
+  showGlobalLoading('Adding new member...');
+
+  try {
+    const memberPayload = {
+      title: normTitle,
+      first_name: firstName,
+      firstName: firstName,
+      initial_name: cleanInitial,
+      initialName: cleanInitial,
+      initial: cleanInitial,
+      name: canonicalName,
+      nickname: nickname,
+      address: address,
+      phone: phone,
+      status: status,
+      is_active: status !== 'No' && status !== 'Inactive'
+    };
+
+    const docRef = await db.collection('members').add(memberPayload);
+    const newDocId = docRef.id || String(Date.now());
+    memberPayload._docId = String(newDocId);
+    memberPayload.id = newDocId;
+
+    if (!memberPayload.code && !memberPayload.memberCode) {
+      let maxNum = 100;
+      membersDataStore.forEach(m => {
+        const c = m.code || m.memberCode;
+        if (c) {
+          const num = parseInt(String(c).replace(/\D/g, ''), 10);
+          if (!isNaN(num) && num > maxNum) maxNum = num;
+        }
+      });
+      const newCode = `H-${maxNum + 1}`;
+      memberPayload.code = newCode;
+      memberPayload.memberCode = newCode;
+    }
+
+    membersDataStore.push(memberPayload);
+    if (typeof globalRawMembers !== 'undefined' && Array.isArray(globalRawMembers)) {
+      globalRawMembers.push(memberPayload);
+    }
+    activeMembersMap[canonicalName.toLowerCase()] = address;
+
+    hideGlobalLoading();
+    if (btn) {
+      btn.disabled = false;
+      btn.innerText = 'Save Member';
+    }
+    closeAddMemberModal();
+    showAlert(`✅ Member "${canonicalName}" added successfully!`, 'success');
+
+    if (typeof renderMembersDirectoryTab === 'function') renderMembersDirectoryTab();
+    if (typeof renderMembersTab === 'function') renderMembersTab();
+  } catch (err) {
+    hideGlobalLoading();
+    if (btn) {
+      btn.disabled = false;
+      btn.innerText = 'Save Member';
+    }
+    console.error('Error adding member:', err);
+    showAlert('❌ Error adding member: ' + (err.message || err), 'error');
+  }
+}
+window.submitNewMember = submitNewMember;
 
 // --- OFFERING TAB ---
 function renderOfferingTabTable() {
@@ -4721,7 +5059,7 @@ function renderOfferingTabTable() {
               <td style="line-height: 1.4;">${tx.accountName && tx.accountName !== '-' ? `<span style="font-weight:600;color:#0f172a;">${tx.accountName}</span><br><span style="font-size:0.85rem;color:#64748b;">${tx.description || 'Offertory / Offering'}</span>` : (tx.description || 'Offertory / Offering')}</td>
               <td class="num-col rcpt-val" style="font-weight: 700;">${formatCurrency(amt)}</td>
               <td style="text-align: center; white-space: nowrap;">
-                <button class="btn-action btn-table-action" style="background: #0f172a; color: #ffffff; border: none;" onclick="openTransactionDetailModal('${cleanVr}')" title="View Details">👁️</button>
+                <button class="btn-action btn-table-action" style="background: #25d366; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="quickSendWhatsAppFromRow('${cleanVr}', '${tx.id || ''}', 'Receipt', this)" title="${tx.whatsappSent ? 'Resend via WhatsApp' : 'Send via WhatsApp'}">${WA_ICON_SVG}${tx.whatsappSent ? ' <span title="Sent" style="font-size: 0.75rem;">✓</span>' : ''}</button>
                 <button class="btn-action btn-table-action" style="background: #2563eb; color: #ffffff; border: none;" onclick="loadEntryForEdit('${cleanVr}')" title="Edit Entry">✏️</button>
                 <button class="btn-action btn-table-action" style="background: #059669; color: #ffffff; border: none;" onclick="openReceiptModalByVrNo('${cleanVr}')" title="Print Receipt">🧾</button>
               </td>
@@ -4747,6 +5085,7 @@ function setCharityTabMode(mode) {
 function getCharityTransactionsPool() {
   const pool = [];
   const seenKeys = new Set();
+  const seenCharityVrs = new Set();
 
   function addCharityTx(tx, splitIdx = -1, overrideItem = null) {
     const rawId = tx.id || tx.vrNo || (tx.date + '_' + tx.amount);
@@ -4778,7 +5117,8 @@ function getCharityTransactionsPool() {
   }
 
   // 1. Scan currentGeneralTxList (Cash / General transactions)
-  (currentGeneralTxList || []).forEach(tx => {
+  const genList = (typeof customGenList !== 'undefined' && customGenList) ? customGenList : ((typeof currentGeneralTxList !== 'undefined' && currentGeneralTxList) ? currentGeneralTxList : []);
+  genList.forEach(tx => {
     const typeLower = (tx.type || '').toLowerCase();
     const subLower = (tx.subtype || '').toLowerCase();
     const isCharity = typeLower === 'charity' || subLower.includes('charity');
@@ -4803,10 +5143,25 @@ function getCharityTransactionsPool() {
     } else if (isCharity) {
       addCharityTx(tx);
     }
+    const rawVr = String(tx.vrNo || tx.vr_no || tx.voucher_no || '').trim().toLowerCase();
+    const cleanVr = rawVr.replace(/\/b$/i, '').trim();
+    if (rawVr && rawVr !== '-' && rawVr !== '--') seenCharityVrs.add(rawVr);
+    if (cleanVr && cleanVr !== '-' && cleanVr !== '--') seenCharityVrs.add(cleanVr);
+    if (tx.bankId || tx.bank_id) seenKeys.add(`b_${tx.bankId || tx.bank_id}`);
+    if (tx.id) seenKeys.add(`c_${tx.id}`);
   });
 
   // 2. Scan loadedBankBookTransactions (Bank Transactions)
   (loadedBankBookTransactions || []).forEach(tx => {
+    if (tx.id && seenKeys.has(`b_${tx.id}`)) return;
+    const linkedCashId = tx.cashId || tx.cash_id;
+    if (linkedCashId && seenKeys.has(`c_${linkedCashId}`)) return;
+    if (tx.id && seenKeys.has(`c_${tx.id}`)) return;
+
+    const rawVr = String(tx.vrNo || tx.vr_no || tx.voucher_no || '').trim().toLowerCase();
+    const cleanVr = rawVr.replace(/\/b$/i, '').trim();
+    if (rawVr && rawVr !== '-' && rawVr !== '--' && seenCharityVrs.has(rawVr)) return;
+    if (cleanVr && cleanVr !== '-' && cleanVr !== '--' && seenCharityVrs.has(cleanVr)) return;
     const typeLower = (tx.type || '').toLowerCase();
     const subLower = (tx.subtype || '').toLowerCase();
     const isCharity = typeLower === 'charity' || subLower.includes('charity');
@@ -4947,7 +5302,7 @@ function renderCharityTabTable() {
             <td class="num-col rcpt-val" style="font-weight: 700; color: #047857; text-align: right;">${isRcpt ? formatCurrency(amt) : '-'}</td>
             <td class="num-col pmt-val" style="font-weight: 700; color: #b91c1c; text-align: right;">${!isRcpt ? formatCurrency(amt) : '-'}</td>
             <td style="text-align: center; white-space: nowrap;">
-              <button class="btn-action btn-table-action" style="background: #0f172a; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="openTransactionDetailModal('${cleanVr}')" title="View Details">👁️</button>
+              <button class="btn-action btn-table-action" style="background: #25d366; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="quickSendWhatsAppFromRow('${cleanVr}', '${tx.id || ''}', '${(tx.receipt && tx.receipt > 0 && !tx.payment) ? 'Receipt' : 'Payment'}', this)" title="${tx.whatsappSent ? 'Resend via WhatsApp' : 'Send via WhatsApp'}">${WA_ICON_SVG}${tx.whatsappSent ? ' <span title="Sent" style="font-size: 0.75rem;">✓</span>' : ''}</button>
               <button class="btn-action btn-table-action" style="background: #2563eb; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="loadEntryForEdit('${cleanVr}')" title="Edit Entry">✏️</button>
               ${printBtnHtml}
             </td>
@@ -5051,7 +5406,7 @@ function renderOtherIncomeTabTable() {
             <td style="line-height: 1.3;">${tx.description || '-'}</td>
             <td class="num-col rcpt-val" style="font-weight: 700; color: #047857; text-align: right;">${formatCurrency(amt)}</td>
             <td style="text-align: center; white-space: nowrap;">
-              <button class="btn-action btn-table-action" style="background: #0f172a; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="openTransactionDetailModal('${cleanVr}')" title="View Details">👁️</button>
+              <button class="btn-action btn-table-action" style="background: #25d366; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="quickSendWhatsAppFromRow('${cleanVr}', '${tx.id || ''}', '${(tx.receipt && tx.receipt > 0 && !tx.payment) ? 'Receipt' : 'Payment'}', this)" title="${tx.whatsappSent ? 'Resend via WhatsApp' : 'Send via WhatsApp'}">${WA_ICON_SVG}${tx.whatsappSent ? ' <span title="Sent" style="font-size: 0.75rem;">✓</span>' : ''}</button>
               <button class="btn-action btn-table-action" style="background: #2563eb; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="loadEntryForEdit('${cleanVr}')" title="Edit Entry">✏️</button>
               <button class="btn-action btn-table-action" style="background: #059669; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="openReceiptModalByVrNo('${cleanVr}')" title="Print Receipt">🧾</button>
             </td>
@@ -5165,7 +5520,7 @@ function renderMonthlyMeetingTabTable() {
             <td class="num-col rcpt-val" style="font-weight: 700; color: #047857; text-align: right;">${rcpt > 0 ? formatCurrency(rcpt) : '-'}</td>
             <td class="num-col pmt-val" style="font-weight: 700; color: #b91c1c; text-align: right;">${pmt > 0 ? formatCurrency(pmt) : '-'}</td>
             <td style="text-align: center; white-space: nowrap;" class="editor-only">
-              <button class="btn-action btn-table-action" style="background: #0f172a; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="openTransactionDetailModal('${cleanVr}')" title="View Details">👁️</button>
+              <button class="btn-action btn-table-action" style="background: #25d366; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="quickSendWhatsAppFromRow('${cleanVr}', '${tx.id || ''}', '${rcpt > 0 ? 'Receipt' : 'Payment'}', this)" title="${tx.whatsappSent ? 'Resend via WhatsApp' : 'Send via WhatsApp'}">${WA_ICON_SVG}${tx.whatsappSent ? ' <span title="Sent" style="font-size: 0.75rem;">✓</span>' : ''}</button>
               <button class="btn-action btn-table-action" style="background: #2563eb; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="loadEntryForEdit('${cleanVr}')" title="Edit Entry">✏️</button>
               <button class="btn-action btn-table-action" style="background: #059669; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="openReceiptModalByVrNo('${cleanVr}')" title="Print Receipt">🧾</button>
             </td>
@@ -5385,7 +5740,8 @@ window.addEventListener('DOMContentLoaded', () => {
   } catch (e) {
     console.error("ResizeObserver initialization failed:", e);
   }
-});
+}
+);
 
 function extractBaseNum(vrStr) {
   if (!vrStr) return 0;
@@ -5696,7 +6052,7 @@ function processAndRenderAll() {
 
   bankContraForCash.forEach(tx => {
     if (tx.cashId || tx.cash_id) return;
-    const hasLinkedId = allTimeTxList.some(t => 
+    const hasLinkedId = allTimeTxList.some(t =>
       (t.bankId && t.bankId == tx.id) || (t.bank_id && t.bank_id == tx.id) ||
       (tx.cashId && tx.cashId == t.id) || (tx.cash_id && tx.cash_id == t.id)
     );
@@ -6437,7 +6793,7 @@ function buildDynamicStatementItems(generalList, bankList, suspenseList) {
 
     // 0. Primary Category / Subtype Bank Interest matches (explicitly fetching from category)
     if (catLower === 'bank interest (income)' || catLower === 'bank interest' || catLower.includes('bank interest') ||
-        subLower === 'bank interest (income)' || subLower === 'bank interest' || subLower.includes('bank interest')) {
+      subLower === 'bank interest (income)' || subLower === 'bank interest' || subLower.includes('bank interest')) {
       return 'Bank Interest (Income)';
     }
     if (catLower.includes('sodari') || catLower.includes('sodhari') || subLower.includes('sodari') || subLower.includes('sodhari')) {
@@ -6495,7 +6851,7 @@ function buildDynamicStatementItems(generalList, bankList, suspenseList) {
     if (subLower.includes('donation')) return 'Donations';
     if (subLower.includes('first fruit') || subLower.includes('firstfruit')) return 'First Fruits';
     if (subLower.includes('general expense') || subLower.includes('general expenses')) return 'General Expense';
-    
+
     const isSubInterest = subLower.includes('interest') || /\bint(\.|\b|\d)/i.test(subLower) || vrVal.toLowerCase().startsWith('int') || vrVal.toLowerCase().includes('int1') || vrVal.toLowerCase().includes('int2');
     if (isSubInterest) return (subLower.includes('sodari') || descStr.includes('sodari')) ? 'Sodari Samajam for Deposit' : 'Bank Interest (Income)';
 
@@ -6845,8 +7201,8 @@ function buildDynamicStatementItems(generalList, bankList, suspenseList) {
 
       // Skip Contra entries (Cash Deposit / Cash Withdrawal)
       const isContra = descStr.includes('contra') || subStr.includes('contra') || bsub.includes('contra') ||
-                       descStr.includes('cash deposit') || subStr.includes('cash deposit') || bsub.includes('cash deposit') ||
-                       descStr.includes('cash withdrawal') || subStr.includes('cash withdrawal') || bsub.includes('cash withdrawal');
+        descStr.includes('cash deposit') || subStr.includes('cash deposit') || bsub.includes('cash deposit') ||
+        descStr.includes('cash withdrawal') || subStr.includes('cash withdrawal') || bsub.includes('cash withdrawal');
       if (isContra) return;
 
       // Skip Inter-bank transfers between church accounts
@@ -6865,20 +7221,20 @@ function buildDynamicStatementItems(generalList, bankList, suspenseList) {
 
       // Check category and bankSubtype directly for Bank Interest (Income)
       const isExplicitBankInterest = catLower === 'bank interest (income)' || catLower === 'bank interest' || catLower.includes('bank interest') ||
-                                     bsubLower === 'bank interest (income)' || bsubLower === 'bank interest' || bsubLower.includes('bank interest');
+        bsubLower === 'bank interest (income)' || bsubLower === 'bank interest' || bsubLower.includes('bank interest');
       const isExplicitSodari = catLower.includes('sodari') || catLower.includes('sodhari') || bsubLower.includes('sodari') || bsubLower.includes('sodhari');
 
       const isOtherExplicitCategory = catLower.includes('subscription') || catLower.includes('offertory') || catLower.includes('offering') ||
-                                      catLower.includes('donation') || catLower.includes('charity') || catLower.includes('first fruit') ||
-                                      catLower.includes('meeting') || catLower.includes('anniversary');
+        catLower.includes('donation') || catLower.includes('charity') || catLower.includes('first fruit') ||
+        catLower.includes('meeting') || catLower.includes('anniversary');
 
       const isFallbackInterest = !isOtherExplicitCategory && (
-                                   allText.includes('interest') ||
-                                   /\bint(\.|\b|\d)/i.test(allText) ||
-                                   vrStr.startsWith('int') ||
-                                   vrStr.includes('int1') ||
-                                   vrStr.includes('int2')
-                                 );
+        allText.includes('interest') ||
+        /\bint(\.|\b|\d)/i.test(allText) ||
+        vrStr.startsWith('int') ||
+        vrStr.includes('int1') ||
+        vrStr.includes('int2')
+      );
 
       const isInterest = isExplicitBankInterest || isExplicitSodari || isFallbackInterest;
 
@@ -6886,9 +7242,9 @@ function buildDynamicStatementItems(generalList, bankList, suspenseList) {
       if (!isReceipt) return;
 
       const amt = (Number(tx.credit) > 0 ? Number(tx.credit) : 0) ||
-                  (Number(tx.amount) > 0 ? Number(tx.amount) : 0) ||
-                  (Number(tx.receipt) > 0 ? Number(tx.receipt) : 0) ||
-                  (parseFloat(tx.credit) || parseFloat(tx.amount) || parseFloat(tx.receipt) || 0);
+        (Number(tx.amount) > 0 ? Number(tx.amount) : 0) ||
+        (Number(tx.receipt) > 0 ? Number(tx.receipt) : 0) ||
+        (parseFloat(tx.credit) || parseFloat(tx.amount) || parseFloat(tx.receipt) || 0);
       if (amt <= 0) return;
 
       // Bank Interest specifically for Sodari Samajam FD
@@ -7059,6 +7415,33 @@ function buildDynamicStatementItems(generalList, bankList, suspenseList) {
         categoryTxMap[actualName].push({ date: tx.date, name: tx.name || '-', desc: tx.description || '-', amount: amt });
       }
     });
+  }
+
+  // Synchronize Dashboard Subscription count with Subscriptions Register Grand Total
+  try {
+    const subPool = getSubscriptionReceiptsPool(currentGeneralTxList, bankList);
+    let subPoolTotal = 0;
+    const subTxs = [];
+    subPool.forEach(st => {
+      const sAmt = Number(st.receipt || st.amount || st.credit || 0);
+      if (sAmt > 0) {
+        subPoolTotal += sAmt;
+        subTxs.push({
+          date: st.date,
+          name: st.accountName || st.name || '-',
+          desc: st.particulars || st.description || st.subMonth || 'Subscription',
+          amount: sAmt
+        });
+      }
+    });
+    if (subPoolTotal > 0 || incomeMap['Subscription'] !== undefined) {
+      const oldSubVal = incomeMap['Subscription'] || 0;
+      incomeMap['Subscription'] = subPoolTotal;
+      categoryTxMap['Subscription'] = subTxs;
+      calcTotalIncome += (subPoolTotal - oldSubVal);
+    }
+  } catch (e) {
+    console.warn("Could not sync subscription pool in buildDynamicStatementItems:", e);
   }
 
   // --- 3. ASSEMBLE STATEMENT ITEMS PURELY DYNAMICALLY (NO FALLBACK DATA) ---
@@ -7751,6 +8134,7 @@ async function generateImageFromContainerForPrint(nodeId, bgColor) {
   clone.style.setProperty('max-width', '800px', 'important');
   clone.style.setProperty('min-width', '800px', 'important');
   clone.style.setProperty('margin', '0', 'important');
+  clone.style.setProperty('display', 'flex', 'important');
 
   wrapper.appendChild(clone);
 
@@ -7788,6 +8172,7 @@ async function generateImageFromContainerForPrint(nodeId, bgColor) {
           el.style.setProperty('transform', 'none', 'important');
           el.style.setProperty('-webkit-transform', 'none', 'important');
           el.style.setProperty('-moz-transform', 'none', 'important');
+          el.style.setProperty('display', 'flex', 'important');
         }
       }
     });
@@ -9185,7 +9570,7 @@ function renderRecentTransactions(list) {
               <td><span class="cb-badge-pill ${catClass}">${tx.type || '--'}</span></td>
               <td style="text-align: center; white-space: nowrap;">
                 ${!tx._suspenseTx ? `
-                  <button class="btn-action btn-table-action" style="background: #0f172a; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="openTransactionDetailModal('${tx.vrNo || cleanVr}', '${tx.id}')" title="View Details">👁️</button>
+                  <button class="btn-action btn-table-action" style="background: #25d366; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="quickSendWhatsAppFromRow('${tx.vrNo || cleanVr}', '${tx.id || ''}', '${hasRcpt ? 'Receipt' : 'Payment'}', this)" title="${tx.whatsappSent ? 'Resend via WhatsApp' : 'Send via WhatsApp'}">${WA_ICON_SVG}${tx.whatsappSent ? ' <span title="Sent" style="font-size: 0.75rem;">✓</span>' : ''}</button>
                   <button class="btn-action btn-table-action" style="background: #2563eb; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="loadEntryForEdit('${tx.vrNo || cleanVr}', '${tx.id}', '${tx.entryType || (isContra ? 'Bank' : 'Cash')}')" title="Edit Entry">✏️</button>
                   ${hasRcpt ? `<button class="btn-action btn-table-action" style="background: #059669; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="openReceiptModalByVrNo('${(cleanVr && cleanVr !== '-' && cleanVr !== '--') ? cleanVr : (tx.voucher_no || tx.vr_no || contraVr || '')}')" title="Print Receipt">🧾${isPrinted}${tx.whatsappSent ? ' <span title="WhatsApp Sent" style="font-size: 0.8rem; margin-left: 2px;">💬</span>' : ''}</button>` : ''}
                   ${hasPmt ? `<button class="btn-action btn-table-action" style="background: #dc2626; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="openPaymentVoucherModalByVrNo('${(cleanVr && cleanVr !== '-' && cleanVr !== '--') ? cleanVr : (tx.voucher_no || tx.vr_no || contraVr || '')}')" title="Print Voucher">🧾${isPrinted}${tx.whatsappSent ? ' <span title="WhatsApp Sent" style="font-size: 0.8rem; margin-left: 2px;">💬</span>' : ''}</button>` : ''}
@@ -9206,6 +9591,100 @@ function renderBankBookTransactionsOld(list) {
 }
 
 
+
+const WA_ICON_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" style="vertical-align: -2px; display: inline-block;"><path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.434 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981zm11.387-5.464c-.074-.124-.272-.198-.57-.347-.297-.149-1.758-.868-2.031-.967-.272-.099-.47-.149-.669.149-.198.297-.768.967-.941 1.165-.173.198-.347.223-.644.074-.297-.149-1.255-.462-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.297-.347.446-.521.151-.172.2-.296.3-.495.099-.198.05-.372-.025-.521-.075-.148-.669-1.611-.916-2.206-.242-.579-.487-.501-.669-.51l-.57-.01c-.198 0-.52.074-.792.372s-1.04 1.016-1.04 2.479 1.065 2.876 1.213 3.074c.149.198 2.095 3.2 5.076 4.487.709.306 1.263.489 1.694.626.712.226 1.36.194 1.872.118.571-.085 1.758-.719 2.006-1.413.248-.695.248-1.29.173-1.414z"/></svg>`;
+
+async function quickSendWhatsAppFromRow(vrNo, txId, entryType, btnEl) {
+  let foundTx = null;
+  let matchingTxs = [];
+  const isBank = entryType === 'Bank' || (vrNo && String(vrNo).trim().endsWith('/B'));
+  const allTxs = (typeof allTimeGeneralTxList !== 'undefined' && allTimeGeneralTxList.length > 0) ? allTimeGeneralTxList : (typeof globalRawTransactions !== 'undefined' ? globalRawTransactions : []);
+  const bankTxs = (typeof loadedBankBookTransactions !== 'undefined' && loadedBankBookTransactions.length > 0) ? loadedBankBookTransactions : (typeof allTimeBankBookList !== 'undefined' ? allTimeBankBookList : []);
+
+  if (txId) {
+    if (isBank) {
+      foundTx = bankTxs.find(t => String(t.id) === String(txId) || String(t._docId) === String(txId)) || allTxs.find(t => String(t.id) === String(txId) || String(t._docId) === String(txId));
+    } else {
+      foundTx = allTxs.find(t => String(t.id) === String(txId) || String(t._docId) === String(txId)) || bankTxs.find(t => String(t.id) === String(txId) || String(t._docId) === String(txId));
+    }
+  }
+
+  const cleanVrSearch = normalizeVrLocally(vrNo);
+  if (!foundTx && cleanVrSearch && cleanVrSearch !== '--' && cleanVrSearch !== '-') {
+    if (isBank) {
+      matchingTxs = bankTxs.filter(t => normalizeVrLocally(t.vrNo) === cleanVrSearch || normalizeVrLocally(t.rcptNo) === cleanVrSearch || normalizeVrLocally(t.payNo) === cleanVrSearch);
+      if (matchingTxs.length === 0) matchingTxs = allTxs.filter(t => normalizeVrLocally(t.vrNo) === cleanVrSearch || normalizeVrLocally(t.rcptNo) === cleanVrSearch || normalizeVrLocally(t.payNo) === cleanVrSearch);
+    } else {
+      matchingTxs = allTxs.filter(t => normalizeVrLocally(t.vrNo) === cleanVrSearch || normalizeVrLocally(t.rcptNo) === cleanVrSearch || normalizeVrLocally(t.payNo) === cleanVrSearch);
+      if (matchingTxs.length === 0) matchingTxs = bankTxs.filter(t => normalizeVrLocally(t.vrNo) === cleanVrSearch || normalizeVrLocally(t.rcptNo) === cleanVrSearch || normalizeVrLocally(t.payNo) === cleanVrSearch);
+    }
+    if (matchingTxs.length > 0) foundTx = matchingTxs[0];
+  }
+
+  if (!foundTx) {
+    try {
+      const res = await fetchApiData("getEntry", { vrNo: cleanVrSearch || vrNo, entryType: isBank ? 'bank' : undefined });
+      if (res && res.success && res.found) {
+        foundTx = {
+          date: res.date,
+          vrNo: res.vrNo || vrNo,
+          accountName: res.accountName,
+          address: res.address,
+          memberCode: res.memberCode,
+          description: res.description,
+          receipt: res.receipt || res.credit || res.amount,
+          payment: res.payment || res.debit,
+          type: res.type,
+          subtype: res.subtype,
+          entryType: isBank ? 'Bank' : res.entryType
+        };
+      }
+    } catch (e) {
+      console.warn("Could not fetch entry via API", e);
+    }
+  }
+
+  if (!foundTx) {
+    alert("Transaction #" + (vrNo || txId || '') + " not found to send.");
+    return;
+  }
+
+  // Visual loading on the clicked button
+  const originalHtml = btnEl ? btnEl.innerHTML : null;
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.innerHTML = '⏳';
+    btnEl.title = 'Sending PNG via WhatsApp...';
+  }
+
+  try {
+    const isPayment = (entryType === 'Payment') ||
+      (Number(foundTx.payment || foundTx.payments || foundTx.debit || 0) > 0 && Number(foundTx.receipt || foundTx.credit || 0) === 0) ||
+      (foundTx.mode === 'Payment' || foundTx.mode === 'Debit (Payment)');
+
+    const txsToUse = (matchingTxs && matchingTxs.length > 0) ? matchingTxs : foundTx;
+    if (!isPayment) {
+      currentReceiptTx = Array.isArray(txsToUse) ? txsToUse[0] : txsToUse;
+      populateReceiptModalData(txsToUse);
+      await shareReceiptWhatsApp();
+    } else {
+      currentPaymentTx = Array.isArray(txsToUse) ? txsToUse[0] : txsToUse;
+      populatePaymentVoucherModalData(txsToUse);
+      await sharePaymentVoucherWhatsApp();
+    }
+  } catch (err) {
+    console.error("quickSendWhatsAppFromRow error:", err);
+    alert("WhatsApp send error: " + (err.message || err));
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      const cleanVr = normalizeVrLocally(vrNo);
+      const isSent = (foundTx && foundTx.whatsappSent) || (allTxs.some(t => normalizeVrLocally(t.vrNo) === cleanVr && t.whatsappSent)) || (bankTxs.some(t => normalizeVrLocally(t.vrNo) === cleanVr && t.whatsappSent));
+      btnEl.innerHTML = `${WA_ICON_SVG}${isSent ? ' <span title="Sent" style="font-size: 0.75rem;">✓</span>' : ''}`;
+      btnEl.title = isSent ? 'Resend via WhatsApp' : 'Send via WhatsApp';
+    }
+  }
+}
 
 function openTransactionDetailModal(vrNo, txId, entryType) {
   let foundTx = null;
@@ -9734,56 +10213,113 @@ async function shareReceiptWhatsApp() {
   const fullAmt = totalAmt % 1 !== 0 ? totalAmt.toFixed(2) : totalAmt.toString();
   const textMsg = `🧾 *IPC HOREB CHURCH, THADIYOOR*\n*RECEIPT No:* ${vrNo}\n*Date:* ${dateStr}\n*Received From:* ${nameStr}\n*Total Amount:* ₹${Number(totalAmt).toLocaleString('en-IN')}\n\nThank you!\nTreasurer`;
 
-  // Lookup member phone first
-  const member = membersDataStore.find(m => m.name && m.name.toLowerCase() === nameStr.toLowerCase());
-  const phoneNumber = member ? member.phone : null;
-  let cleanedPhone = cleanPhoneForWhatsApp(phoneNumber);
-  if (!cleanedPhone || cleanedPhone.length < 10) {
-    showAlert("Member does not have a valid phone number saved. Cannot send via WhatsApp.", "error");
-    return;
+  // Comprehensive Member Phone Resolution:
+  let rawPhone = null;
+
+  // 1. Check currentReceiptTx directly
+  if (currentReceiptTx) {
+    rawPhone = currentReceiptTx.phone || currentReceiptTx.mobile || currentReceiptTx.phoneNumber || currentReceiptTx.whatsapp || currentReceiptTx.whatsappNumber;
   }
 
-  const payload = {
-    t: 'r', v: vrNo, d: dateStr, n: nameStr,
-    addr: currentReceiptTx ? (currentReceiptTx.address || '') : '',
-    subMonth: currentReceiptTx ? (currentReceiptTx.subMonth || '') : '',
-    don: don, sub: sub, off: off, oth: oth, othDesc: othDesc,
-    tot: totalAmt,
-    words: document.getElementById('rWords') ? document.getElementById('rWords').innerText : '',
-    cancel: isCancelled
-  };
-
-  const waWin = window.open('about:blank', '_blank');
-  const safeVr = vrNo.replace(/[^a-zA-Z0-9]/g, '');
-  const safeName = nameStr.split(' ')[0].replace(/[^a-zA-Z0-9]/g, '');
-  const linkId = `R-${safeVr}-${safeName}`;
-  let shortUrl = `${window.location.origin}/${linkId}`;
-
-  try {
-    await db.collection('shared_links').doc(linkId).set({
-      payload: payload,
-      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+  // 2. Lookup in membersDataStore using flexible title/alias matching
+  if (!rawPhone && typeof membersDataStore !== 'undefined' && Array.isArray(membersDataStore)) {
+    const cleanSearchName = typeof getRawName === 'function' ? getRawName(nameStr).toLowerCase().trim() : nameStr.toLowerCase().replace(/^(br|pr|sr|sis|bro|brother|pastor|sister|evg|evangelist|mr|mrs|dr)\.?\s+/i, '').trim();
+    
+    let foundMember = membersDataStore.find(m => {
+      if (!m || !m.name) return false;
+      const mNameLower = m.name.toLowerCase().trim();
+      const mRawLower = typeof getRawName === 'function' ? getRawName(m.name, m.title).toLowerCase().trim() : mNameLower;
+      return (
+        mNameLower === nameStr.toLowerCase().trim() ||
+        mRawLower === cleanSearchName ||
+        mNameLower === cleanSearchName ||
+        (m.nickname && m.nickname.toLowerCase().trim() === cleanSearchName) ||
+        (m.member_code && currentReceiptTx && (m.member_code === currentReceiptTx.member_code || m.member_code === currentReceiptTx.code)) ||
+        (cleanSearchName.length > 3 && (mNameLower.includes(cleanSearchName) || cleanSearchName.includes(mNameLower)))
+      );
     });
-    markTransactionAsWhatsappSent(vrNo);
-  } catch (e) {
-    console.warn("Firestore shared_links write failed/blocked, using direct payload fallback:", e);
-    try {
-      const jsonStr = JSON.stringify(payload);
-      const base64 = btoa(unescape(encodeURIComponent(jsonStr)));
-      shortUrl = `${window.location.origin}/view.html?d=${encodeURIComponent(base64)}`;
-    } catch (err) {
-      console.error(err);
+
+    if (foundMember) {
+      rawPhone = foundMember.phone || foundMember.mobile || foundMember.phoneNumber || foundMember.whatsapp;
     }
-    markTransactionAsWhatsappSent(vrNo);
   }
 
-  const finalMsg = textMsg + `\n\nClick here to view and download your official receipt:\n${shortUrl}`;
-  const waLink = `https://wa.me/${cleanedPhone}?text=${encodeURIComponent(finalMsg)}`;
+  let cleanedPhone = cleanPhoneForWhatsApp(rawPhone);
 
-  if (waWin) waWin.location.href = waLink;
-  else window.location.href = waLink;
+  // 3. Fallback: If still not found, prompt user to confirm or enter the 10-digit number
+  if (!cleanedPhone || cleanedPhone.length < 10) {
+    const promptMsg = `Please enter or confirm the WhatsApp number for "${nameStr}":\n(10-digit mobile number)`;
+    const userEntered = prompt(promptMsg, rawPhone || "");
+    if (!userEntered || !userEntered.trim()) {
+      return; // user cancelled
+    }
+    cleanedPhone = cleanPhoneForWhatsApp(userEntered.trim());
+    if (!cleanedPhone || cleanedPhone.length < 10) {
+      if (typeof showAlert === 'function') showAlert("Invalid WhatsApp mobile number entered.", "error");
+      else alert("Invalid WhatsApp mobile number entered.");
+      return;
+    }
+  }
 
-  markTransactionAsPrinted('rRcptNo');
+  const waBtn = document.getElementById('btnShareRcptWA');
+  const originalBtnHtml = waBtn ? waBtn.innerHTML : '🟢 WhatsApp';
+
+  // 1. Send Automatically via Connected WhatsApp Web (Direct 1-Click with Zero Redirection)
+  try {
+    if (waBtn) {
+      waBtn.disabled = true;
+      waBtn.innerHTML = '⏳ Sending PNG...';
+    }
+
+    // Direct native fetch to avoid dependency on any global objects
+    const statusRes = await fetch('/api/whatsapp/status', { headers: { 'Cache-Control': 'no-cache' } });
+    const waStatus = await statusRes.json();
+
+    if (waStatus && waStatus.status === 'connected') {
+      // Generate high-resolution PNG image directly from the receipt paper container
+      const canvas = await generateImageFromContainerForPrint('receiptPaperContainer', '#cce3d0');
+      if (!canvas) throw new Error("Could not render receipt to image canvas.");
+      const base64Data = canvas.toDataURL('image/png');
+      const filename = (typeof getReceiptFilename === 'function' ? getReceiptFilename() : `Receipt_${vrNo}`) + '.png';
+
+      const postRes = await fetch('/api/whatsapp/send-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone: cleanedPhone,
+          imageBase64: base64Data,
+          caption: textMsg,
+          fileName: filename
+        })
+      });
+      const sendRes = await postRes.json();
+
+      if (sendRes && sendRes.success) {
+        if (typeof showAlert === 'function') {
+          showAlert(`✅ Receipt PNG automatically sent to +${cleanedPhone} via WhatsApp!`, 'success');
+        } else {
+          alert(`✅ Receipt PNG automatically sent to +${cleanedPhone} via WhatsApp!`);
+        }
+        markTransactionAsWhatsappSent(vrNo);
+        markTransactionAsPrinted('rRcptNo');
+        return; // Completed successfully! No redirection!
+      } else {
+        throw new Error(sendRes?.message || 'Failed to send image');
+      }
+    } else {
+      // WhatsApp is not connected
+      alert('WhatsApp Web is not connected!\n\nPlease open Settings ➔ WhatsApp Automation and link your device to enable automatic 1-click receipt sending.');
+      return;
+    }
+  } catch (sendErr) {
+    console.error('Direct WhatsApp send error:', sendErr);
+    alert('WhatsApp send error: ' + (sendErr.message || sendErr));
+  } finally {
+    if (waBtn) {
+      waBtn.disabled = false;
+      waBtn.innerHTML = originalBtnHtml;
+    }
+  }
 }
 
 let currentPaymentTx = null;
@@ -10314,57 +10850,107 @@ async function sharePaymentVoucherWhatsApp() {
   if (currentPaymentTx && currentPaymentTx.accountName) searchName = currentPaymentTx.accountName;
   if (currentPaymentTx && currentPaymentTx.name && currentPaymentTx.name !== '-') searchName = currentPaymentTx.name;
 
-  const member = membersDataStore.find(m => m.name && searchName && m.name.toLowerCase() === searchName.toLowerCase());
-  const phoneNumber = member ? member.phone : null;
-  let cleanedPhone = cleanPhoneForWhatsApp(phoneNumber);
-  if (!cleanedPhone || cleanedPhone.length < 10) {
-    showAlert("Member does not have a valid phone number saved. Cannot send via WhatsApp.", "error");
-    return;
+  // Comprehensive Member/Payee Phone Resolution:
+  let rawPhone = null;
+
+  if (currentPaymentTx) {
+    rawPhone = currentPaymentTx.phone || currentPaymentTx.mobile || currentPaymentTx.phoneNumber || currentPaymentTx.whatsapp || currentPaymentTx.whatsappNumber;
   }
 
-  const payload = {
-    t: 'p',
-    v: vrNo,
-    d: dateStr,
-    n: document.getElementById('pPaidTo') ? document.getElementById('pPaidTo').innerText : searchName,
-    addr: currentPaymentTx ? (currentPaymentTx.address || '') : '',
-    h: headAccount,
-    desc: description,
-    tot: totalAmt,
-    words: document.getElementById('pWords') ? document.getElementById('pWords').innerText : ''
-  };
+  if (!rawPhone && typeof membersDataStore !== 'undefined' && Array.isArray(membersDataStore)) {
+    const cleanSearchName = typeof getRawName === 'function' ? getRawName(searchName).toLowerCase().trim() : searchName.toLowerCase().replace(/^(br|pr|sr|sis|bro|brother|pastor|sister|evg|evangelist|mr|mrs|dr)\.?\s+/i, '').trim();
 
-  const waWin = window.open('about:blank', '_blank');
-  const safeVr = vrNo.replace(/[^a-zA-Z0-9]/g, '');
-  let safeName = searchName ? searchName.split(' ')[0].replace(/[^a-zA-Z0-9]/g, '') : 'voucher';
-  const linkId = `P-${safeVr}-${safeName}`;
-  let shortUrl = `${window.location.origin}/${linkId}`;
-
-  try {
-    await db.collection('shared_links').doc(linkId).set({
-      payload: payload,
-      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    let foundMember = membersDataStore.find(m => {
+      if (!m || !m.name) return false;
+      const mNameLower = m.name.toLowerCase().trim();
+      const mRawLower = typeof getRawName === 'function' ? getRawName(m.name, m.title).toLowerCase().trim() : mNameLower;
+      return (
+        mNameLower === searchName.toLowerCase().trim() ||
+        mRawLower === cleanSearchName ||
+        mNameLower === cleanSearchName ||
+        (m.nickname && m.nickname.toLowerCase().trim() === cleanSearchName) ||
+        (cleanSearchName.length > 3 && (mNameLower.includes(cleanSearchName) || cleanSearchName.includes(mNameLower)))
+      );
     });
-    markTransactionAsWhatsappSent(vrNo);
-  } catch (e) {
-    console.warn("Firestore shared_links write failed/blocked, using direct payload fallback:", e);
-    try {
-      const jsonStr = JSON.stringify(payload);
-      const base64 = btoa(unescape(encodeURIComponent(jsonStr)));
-      shortUrl = `${window.location.origin}/view.html?d=${encodeURIComponent(base64)}`;
-    } catch (err) {
-      console.error(err);
+
+    if (foundMember) {
+      rawPhone = foundMember.phone || foundMember.mobile || foundMember.phoneNumber || foundMember.whatsapp;
     }
-    markTransactionAsWhatsappSent(vrNo);
   }
 
-  const finalMsg = textMsg + `\n\nClick here to view and download your official voucher:\n${shortUrl}`;
+  let cleanedPhone = cleanPhoneForWhatsApp(rawPhone);
 
-  const waLink = `https://wa.me/${cleanedPhone}?text=${encodeURIComponent(finalMsg)}`;
-  if (waWin) waWin.location.href = waLink;
-  else window.location.href = waLink;
+  if (!cleanedPhone || cleanedPhone.length < 10) {
+    const promptMsg = `Please enter or confirm the WhatsApp number for "${searchName || headAccount}":\n(10-digit mobile number)`;
+    const userEntered = prompt(promptMsg, rawPhone || "");
+    if (!userEntered || !userEntered.trim()) {
+      return; // user cancelled
+    }
+    cleanedPhone = cleanPhoneForWhatsApp(userEntered.trim());
+    if (!cleanedPhone || cleanedPhone.length < 10) {
+      if (typeof showAlert === 'function') showAlert("Invalid WhatsApp mobile number entered.", "error");
+      else alert("Invalid WhatsApp mobile number entered.");
+      return;
+    }
+  }
 
-  markTransactionAsPrinted('pVoucherNo');
+  const waBtn = document.getElementById('btnShareVoucherWA');
+  const originalBtnHtml = waBtn ? waBtn.innerHTML : '🟢 WhatsApp';
+
+  // 1. Send Automatically via Connected WhatsApp Web (Direct 1-Click with Zero Redirection)
+  try {
+    if (waBtn) {
+      waBtn.disabled = true;
+      waBtn.innerHTML = '⏳ Sending PNG...';
+    }
+
+    const statusRes = await fetch('/api/whatsapp/status', { headers: { 'Cache-Control': 'no-cache' } });
+    const waStatus = await statusRes.json();
+
+    if (waStatus && waStatus.status === 'connected') {
+      // Generate crisp PNG image from the voucher container
+      const canvas = await generateImageFromContainerForPrint('paymentVoucherPaperContainer', '#fffae6');
+      if (!canvas) throw new Error("Could not render payment voucher to canvas.");
+      const base64Data = canvas.toDataURL('image/png');
+      const filename = (typeof getPaymentVoucherFilename === 'function' ? getPaymentVoucherFilename() : `Voucher_${vrNo}`) + '.png';
+
+      const postRes = await fetch('/api/whatsapp/send-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone: cleanedPhone,
+          imageBase64: base64Data,
+          caption: textMsg,
+          fileName: filename
+        })
+      });
+      const sendRes = await postRes.json();
+
+      if (sendRes && sendRes.success) {
+        if (typeof showAlert === 'function') {
+          showAlert(`✅ Payment Voucher PNG automatically sent to +${cleanedPhone} via WhatsApp!`, 'success');
+        } else {
+          alert(`✅ Payment Voucher PNG automatically sent to +${cleanedPhone} via WhatsApp!`);
+        }
+        markTransactionAsWhatsappSent(vrNo);
+        markTransactionAsPrinted('pVoucherNo');
+        return; // Complete! No redirection!
+      } else {
+        throw new Error(sendRes?.message || 'Failed to send image');
+      }
+    } else {
+      alert('WhatsApp Web is not connected!\n\nPlease open Settings ➔ WhatsApp Automation and link your device to enable automatic 1-click voucher sending.');
+      return;
+    }
+  } catch (sendErr) {
+    console.error('Direct WhatsApp send error:', sendErr);
+    alert('WhatsApp send error: ' + (sendErr.message || sendErr));
+  } finally {
+    if (waBtn) {
+      waBtn.disabled = false;
+      waBtn.innerHTML = originalBtnHtml;
+    }
+  }
 }
 
 // --- MEMBER LEDGER STATEMENT FUNCTIONS ---
@@ -10941,133 +11527,6 @@ async function copyPaymentVoucherShareLink() {
   });
 }
 
-function openAddMemberModal() {
-  try {
-    const modal = document.getElementById('addMemberModal');
-    if (modal) {
-      if (document.getElementById('newMemberName')) document.getElementById('newMemberName').value = '';
-      if (document.getElementById('newMemberAddress')) document.getElementById('newMemberAddress').value = '';
-      if (document.getElementById('newMemberPhone')) {
-        populatePhoneInput('newMemberPhone', '');
-        syncPhonePrefixUI();
-      }
-      if (document.getElementById('newMemberStatus')) document.getElementById('newMemberStatus').value = 'Yes';
-      if (document.getElementById('newMemberTitle')) document.getElementById('newMemberTitle').value = '';
-      if (document.getElementById('newMemberNickname')) document.getElementById('newMemberNickname').value = '';
-      modal.style.display = 'flex';
-    }
-  } catch (e) {
-    console.error("Error opening add member modal:", e);
-    alert("Failed to open Add Member modal: " + e.message);
-  }
-}
-
-function closeAddMemberModal() {
-  const modal = document.getElementById('addMemberModal');
-  if (modal) modal.style.display = 'none';
-}
-
-function submitNewMember(event) {
-  if (event) event.preventDefault();
-
-  const rawName = document.getElementById('newMemberName') ? document.getElementById('newMemberName').value.trim() : '';
-  const title = document.getElementById('newMemberTitle') ? document.getElementById('newMemberTitle').value : '';
-  const normTitle = normalizeTitle(title);
-  const cleanRawName = getRawName(rawName, normTitle);
-  const name = cleanRawName;
-  const nickname = document.getElementById('newMemberNickname') ? document.getElementById('newMemberNickname').value.trim() : '';
-  const address = document.getElementById('newMemberAddress') ? document.getElementById('newMemberAddress').value.trim() : '';
-  const phone = getFormattedPhoneToSave('newMemberPhone');
-  const status = document.getElementById('newMemberStatus') ? document.getElementById('newMemberStatus').value : 'Yes';
-  const btn = document.getElementById('btnSubmitMember');
-
-  if (!rawName) {
-    alert("Please enter member name.");
-    return;
-  }
-
-  const existingDup = (membersDataStore || []).find(m => {
-    if (!m || !m.name) return false;
-    const mn = (m.name || '').toLowerCase().trim();
-    const mr = getRawName(mn).toLowerCase().trim();
-    const ma = (m.address || '').toLowerCase().trim();
-    const cleanA = (address || '').toLowerCase().trim();
-    const matchesName = (mn === name.toLowerCase().trim() || mr === cleanRawName.toLowerCase().trim());
-    if (!matchesName) return false;
-    if (!ma || !cleanA || ma === '-' || cleanA === '-') return true;
-    return ma === cleanA || ma.includes(cleanA) || cleanA.includes(ma);
-  });
-
-  if (existingDup) {
-    alert(`A member named "${formatMemberDisplayName(existingDup.name, existingDup.title)}" with address "${existingDup.address || 'No address'}" is already registered. ⚠️`);
-    return;
-  }
-
-  if (btn) {
-    btn.disabled = true;
-    btn.innerText = "Saving... ⏳";
-  }
-
-  const newId = Date.now().toString() + Math.floor(Math.random() * 1000).toString().padStart(3, '0');
-  const newMember = {
-    id: newId,
-    _docId: String(newId),
-    name: name,
-    title: normTitle,
-    nickname: nickname,
-    address: address,
-    phone: phone,
-    status: status === 'No' ? 'No' : 'Yes'
-  };
-
-  const onSuccess = function (res) {
-    if (btn) { btn.disabled = false; btn.innerText = "Save Member"; }
-
-    let ok = false;
-    if (typeof res === 'string') {
-      ok = (res === 'Success');
-    } else if (res && typeof res === 'object') {
-      ok = res.success === true;
-    }
-
-    if (ok) {
-      try {
-        showAlert(`✅ Member "${name}" added successfully!`, "success");
-        globalRawMembers = globalRawMembers || [];
-        globalRawMembers.push(newMember);
-        membersDataStore = deduplicateMembersList(globalRawMembers);
-        membersDataStore.sort((a, b) => compareNamesIgnoringPrefix(a.name, b.name));
-        _memberCodeCache = null;
-        if (name) activeMembersMap[name.toLowerCase()] = address;
-
-        if (typeof filterMembersTabList === 'function') filterMembersTabList();
-        if (typeof renderMembersDirectoryTab === 'function') renderMembersDirectoryTab();
-        if (typeof selectMemberLedger === 'function') selectMemberLedger(name, address);
-        closeAddMemberModal();
-        if (typeof updateEditMemberButtonsVisibility === 'function') updateEditMemberButtonsVisibility();
-      } catch (e) {
-        console.error("Error in submitNewMember onSuccess post-save logic:", e);
-        alert("Error syncing client-side list: " + e.message);
-        closeAddMemberModal();
-      }
-    } else {
-      const msg = (res && res.message) ? res.message : (typeof res === 'string' ? res : "Could not save member.");
-      alert("Error: " + msg);
-    }
-  };
-
-  const onError = function (err) {
-    if (btn) { btn.disabled = false; btn.innerText = "Save Member"; }
-    alert("Failed to add member: " + (err.message || err));
-  };
-
-  db.collection("members").doc(String(newId)).set(newMember)
-    .then(() => {
-      onSuccess("Success");
-    })
-    .catch(onError);
-}
-
 function populateViewModalData(tx) {
   window.currentlyViewedTxData = tx;
   document.getElementById('vVrNo').innerText = tx.vrNo || '--';
@@ -11304,7 +11763,8 @@ document.addEventListener('click', (e) => {
   if (editDropdownMenu && editContainer && !editContainer.contains(e.target)) {
     editDropdownMenu.style.display = 'none';
   }
-});
+}
+);
 
 function onAccountNameChanged() {
   const val = document.getElementById('accountName').value.trim();
@@ -11734,12 +12194,64 @@ function updateBankSubtypes(mode) {
   onBankSubtypeChanged();
 }
 
+function updateTargetBankOptions(sourceBankId, targetSelectId, targetWrapperId) {
+  const currentBank = document.getElementById(sourceBankId) ? document.getElementById(sourceBankId).value : '';
+  const targetSelect = document.getElementById(targetSelectId);
+  const targetWrapper = document.getElementById(targetWrapperId);
+  if (!targetSelect) return;
+
+  const currentTargetVal = targetSelect.value;
+  targetSelect.innerHTML = '';
+
+  const bankList = (typeof globalBankAccounts !== 'undefined' && globalBankAccounts.length > 0)
+    ? globalBankAccounts
+    : ['State Bank of India', 'SBI Fixed Deposit'];
+
+  const otherBanks = bankList.filter(b => b !== currentBank);
+  otherBanks.forEach(b => {
+    const opt = document.createElement('option');
+    opt.value = b;
+    opt.innerText = b;
+    targetSelect.appendChild(opt);
+  });
+
+  if (otherBanks.length === 0) {
+    const fallback = currentBank.includes('Fixed') ? 'State Bank of India' : 'SBI Fixed Deposit';
+    const opt = document.createElement('option');
+    opt.value = fallback;
+    opt.innerText = fallback;
+    targetSelect.appendChild(opt);
+  }
+
+  if (currentTargetVal && otherBanks.includes(currentTargetVal)) {
+    targetSelect.value = currentTargetVal;
+  }
+}
+
+function onBankAccountChanged() {
+  const subtype = document.getElementById('bankSubtypeSelect') ? document.getElementById('bankSubtypeSelect').value : '';
+  if (subtype === 'Inter-Bank Transfer (Contra)') {
+    updateTargetBankOptions('bankAccountSelect', 'targetBankAccountSelect', 'targetBankAccountWrapper');
+  }
+}
+
 function onBankSubtypeChanged() {
   const subtype = document.getElementById('bankSubtypeSelect').value;
   const addToCashBookCheckbox = document.getElementById('addToCashBook');
   const descInput = document.getElementById('description');
   const entryType = document.getElementById('entryType') ? document.getElementById('entryType').value : 'Cash';
   const accountGroup = document.getElementById('accountGroup');
+
+  const targetWrapper = document.getElementById('targetBankAccountWrapper');
+  const bankAccountLabel = document.getElementById('bankAccountLabel');
+  if (subtype === 'Inter-Bank Transfer (Contra)') {
+    if (targetWrapper) targetWrapper.style.display = 'flex';
+    if (bankAccountLabel) bankAccountLabel.innerText = 'From Bank:';
+    updateTargetBankOptions('bankAccountSelect', 'targetBankAccountSelect', 'targetBankAccountWrapper');
+  } else {
+    if (targetWrapper) targetWrapper.style.display = 'none';
+    if (bankAccountLabel) bankAccountLabel.innerText = 'Account:';
+  }
 
   if (addToCashBookCheckbox) {
     if (subtype === 'Cash Deposit (Contra)' || subtype === 'Cash Withdrawal (Contra)') {
@@ -11756,6 +12268,17 @@ function onBankSubtypeChanged() {
   if (entryType === 'Bank' && accountGroup) {
     const isInternal = subtype.includes('Contra') || subtype.includes('Interest') || subtype.includes('Charges');
     accountGroup.style.display = isInternal ? 'none' : 'block';
+  }
+
+  const editTargetWrapper = document.getElementById('edit_targetBankAccountWrapper');
+  const editBankAccountLabel = document.querySelector('label[for="edit_bankAccountSelect"]');
+  if (subtype === 'Inter-Bank Transfer (Contra)') {
+    if (editTargetWrapper) editTargetWrapper.style.display = 'flex';
+    if (editBankAccountLabel) editBankAccountLabel.innerText = 'From Bank:';
+    updateTargetBankOptions('edit_bankAccountSelect', 'edit_targetBankAccountSelect', 'edit_targetBankAccountWrapper');
+  } else {
+    if (editTargetWrapper) editTargetWrapper.style.display = 'none';
+    if (editBankAccountLabel) editBankAccountLabel.innerText = 'Account:';
   }
 
   if (entryType === 'Bank' && descInput && !isEditMode) {
@@ -12202,7 +12725,62 @@ async function fetchEntryToEdit() {
   }
 
   if (matchingTxs.length > 0 && foundTx) {
-    const firstTx = matchingTxs[0];
+    let firstTx = matchingTxs[0];
+
+    // Detect text-based split entries (e.g. Bank entries with '+' in particulars)
+    const fullDesc = (firstTx.particulars || firstTx.description || '').trim();
+    if (matchingTxs.length === 1 && fullDesc.includes(' + ')) {
+      let candidateParts = fullDesc;
+      let splitMember = firstTx.accountName || firstTx.account_name || '';
+      if (fullDesc.includes(' - ')) {
+        const dashIdx = fullDesc.indexOf(' - ');
+        splitMember = fullDesc.substring(0, dashIdx).trim();
+        candidateParts = fullDesc.substring(dashIdx + 3).trim();
+      }
+      if (candidateParts.includes(' + ')) {
+        const textParts = candidateParts.split(/\s*\+\s*/);
+        if (textParts.length > 1) {
+          const parsedSplits = textParts.map((part, pIdx) => {
+            let partAmt = 0;
+            const parenMatch = part.match(/\((?:[^0-9]*)([0-9]+(?:,[0-9]+)*(?:\.[0-9]+)?)\)/);
+            if (parenMatch) partAmt = parseFloat(parenMatch[1].replace(/,/g, ''));
+            if (!partAmt || isNaN(partAmt)) {
+              const numMatch = part.match(/\b([0-9]{3,}(?:,[0-9]+)*(?:\.[0-9]+)?)\b/);
+              if (numMatch) partAmt = parseFloat(numMatch[1].replace(/,/g, ''));
+            }
+            const partLower = part.toLowerCase();
+            let pType = 'Ledger';
+            let pSubtype = '';
+            let pMonth = '';
+            if (partLower.includes('subscription')) {
+              pType = 'Subscription';
+              pMonth = typeof formatSubMonthWithYear === 'function' ? formatSubMonthWithYear(part, firstTx.date) : '';
+            } else if (partLower.includes('offering') || partLower.includes('offertory')) {
+              pType = 'Offering';
+            } else if (partLower.includes('charity')) {
+              pType = 'Charity';
+              pSubtype = partLower.includes('paid') ? 'Charity Paid' : 'Charity Received';
+            }
+            return {
+              id: `${firstTx.id}_part_${pIdx}`,
+              type: pType,
+              subtype: pSubtype,
+              month: pMonth,
+              subMonth: pMonth,
+              description: part.trim(),
+              particulars: part.trim(),
+              amount: partAmt || 0,
+              receipt: (firstTx.mode === 'Receipt' || Number(firstTx.receipt || 0) > 0) ? partAmt : '',
+              payment: (firstTx.mode === 'Payment' || Number(firstTx.payment || 0) > 0) ? partAmt : ''
+            };
+          });
+          matchingTxs = parsedSplits;
+          firstTx = matchingTxs[0];
+          firstTx.isSplitEntry = true;
+        }
+      }
+    }
+
     const isSplit = (matchingTxs.length > 1) || !!firstTx.isSplitEntry;
     const res = {
       success: true,
@@ -12385,10 +12963,17 @@ function onEntryFetched(res, vrVal) {
           let itemAmt = parseFloat(item.receipt || item.payment || item.payments || item.amount || 0);
           totalAmt += itemAmt;
 
-          let rowDesc = (item.description && item.description !== 'Bank Transfer') ? item.description : "";
-          let rowType = item.type || "";
-          let rowSubtype = item.subtype || "";
-          let rowMonth = item.subMonth || item.month || "";
+          let rowDesc = (item.description && item.description !== 'Bank Transfer') ? item.description : (item.particulars || "");
+          let rowType = item.type || item.category || "";
+          let rowSubtype = item.subtype || item.category || "";
+          let rowMonth = item.subMonth || item.sub_month || item.month || "";
+          if (rowType.toLowerCase().includes('subscription') || (rowDesc && rowDesc.toLowerCase().includes('subscription'))) {
+            rowType = 'Subscription';
+            rowSubtype = '';
+            if (!rowMonth && rowDesc) {
+              rowMonth = typeof formatSubMonthWithYear === 'function' ? formatSubMonthWithYear(rowDesc, res.date) : '';
+            }
+          }
 
           // Smart recovery if entry was saved without category/type
           if (!rowType || rowType === 'Bank') {
@@ -12438,10 +13023,31 @@ function onEntryFetched(res, vrVal) {
       }
     }
 
-    // Check subscription month
-    if (res.type === 'Subscription' && document.getElementById('edit_subMonth')) {
-      let m = res.subMonth || (res.description ? res.description.replace("Subscription for ", "").trim() : "");
-      if (m) {
+    // Ensure Subscription category is selected and month is populated
+    const isSub = (res.type === 'Subscription' || (res.category && res.category.toLowerCase().includes('subscription')) || (res.description && res.description.toLowerCase().includes('subscription')));
+    if (isSub) {
+      res.type = 'Subscription';
+      res.subtype = '';
+      const editTypeSelect = document.getElementById('edit_type');
+      if (editTypeSelect) {
+        let subOpt = Array.from(editTypeSelect.options).find(o => o.value === 'Subscription|' || o.value.startsWith('Subscription|'));
+        if (subOpt) editTypeSelect.value = subOpt.value;
+      }
+      const editSubMonthGroup = document.getElementById('edit_subMonthGroup');
+      if (editSubMonthGroup) editSubMonthGroup.style.display = 'block';
+
+      let m = res.subMonth || res.sub_month || '';
+      if (!m && (res.description || res.particulars)) {
+        m = typeof formatSubMonthWithYear === 'function' ? formatSubMonthWithYear(res.description || res.particulars, res.date) : '';
+      }
+      if (!m && res.date) {
+        const d = new Date(res.date);
+        if (!isNaN(d.getTime())) {
+          const mNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+          m = `${mNames[d.getMonth()]} ${d.getFullYear()}`;
+        }
+      }
+      if (m && document.getElementById('edit_subMonth')) {
         const subMonthSelect = document.getElementById('edit_subMonth');
         let optionExists = Array.from(subMonthSelect.options).some(o => o.value === m);
         if (!optionExists) {
@@ -12697,16 +13303,24 @@ function handleFormSubmit(e) {
     description: document.getElementById('description').value,
     receipt: formReceipt,
     payment: formPayments,
-    type: (entryTypeVal === 'Bank' && !(document.getElementById('isAddLedgerType') && document.getElementById('isAddLedgerType').checked)) 
-      ? (bankSubtypeStr.includes('Interest') ? 'Bank Interest (Income)' : (bankSubtypeStr.includes('Contra') ? 'Contra' : (bankSubtypeStr || 'Bank'))) 
-      : parsedType,
-    subtype: (entryTypeVal === 'Bank' && !(document.getElementById('isAddLedgerType') && document.getElementById('isAddLedgerType').checked)) 
-      ? (bankSubtypeStr || "") 
-      : (parsedSubtype || ""),
-    category: ((entryTypeVal === 'Bank' && !(document.getElementById('isAddLedgerType') && document.getElementById('isAddLedgerType').checked)) 
-      ? (bankSubtypeStr || 'Bank') 
-      : (parsedType === 'Ledger' && parsedSubtype ? parsedSubtype : (parsedSubtype || parsedType || 'General'))),
-    subMonth: (entryTypeVal === 'Bank' && !(document.getElementById('isAddLedgerType') && document.getElementById('isAddLedgerType').checked)) ? "" : (document.getElementById('subMonth') ? document.getElementById('subMonth').value : ""),
+    type: (parsedType === 'Subscription' || fullTypeVal.startsWith('Subscription|'))
+      ? 'Subscription'
+      : ((entryTypeVal === 'Bank' && !(document.getElementById('isAddLedgerType') && document.getElementById('isAddLedgerType').checked))
+        ? (bankSubtypeStr.includes('Interest') ? 'Bank Interest (Income)' : (bankSubtypeStr.includes('Contra') ? 'Contra' : (bankSubtypeStr || 'Bank')))
+        : parsedType),
+    subtype: (parsedType === 'Subscription' || fullTypeVal.startsWith('Subscription|'))
+      ? (parsedSubtype || "")
+      : ((entryTypeVal === 'Bank' && !(document.getElementById('isAddLedgerType') && document.getElementById('isAddLedgerType').checked))
+        ? (bankSubtypeStr || "")
+        : (parsedSubtype || "")),
+    category: (parsedType === 'Subscription' || fullTypeVal.startsWith('Subscription|'))
+      ? 'Subscription'
+      : (((entryTypeVal === 'Bank' && !(document.getElementById('isAddLedgerType') && document.getElementById('isAddLedgerType').checked))
+        ? (bankSubtypeStr || 'Bank')
+        : (parsedType === 'Ledger' && parsedSubtype ? parsedSubtype : (parsedSubtype || parsedType || 'General')))),
+    subMonth: (parsedType === 'Subscription' || fullTypeVal.startsWith('Subscription|'))
+      ? (document.getElementById('subMonth') ? document.getElementById('subMonth').value : "")
+      : ((entryTypeVal === 'Bank' && !(document.getElementById('isAddLedgerType') && document.getElementById('isAddLedgerType').checked)) ? "" : (document.getElementById('subMonth') ? document.getElementById('subMonth').value : "")),
     entryType: document.getElementById('entryType').value,
     bankAccount: document.getElementById('bankAccountSelect') ? document.getElementById('bankAccountSelect').value : "State Bank of India",
     bankSubtype: (entryTypeVal === 'Cash' && parsedType === 'Contra') ? parsedSubtype : (document.getElementById('bankSubtypeSelect') ? document.getElementById('bankSubtypeSelect').value : ""),
@@ -12727,15 +13341,23 @@ function handleFormSubmit(e) {
   formPayload.id = newId;
   savedTxObj.id = newId;
 
-  // Optimistically update in-memory general transactions
-  allTimeGeneralTxList.push(formPayload);
-  allTimeTxList.push(formPayload);
-  currentLoadedTxList = filterListByFY(allTimeTxList);
-  currentGeneralTxList = filterListByFY(allTimeGeneralTxList);
+  const isContraCash = (entryTypeVal === 'Cash' && parsedType === 'Contra');
+  const isPureBank = (entryTypeVal === 'Bank' && !formPayload.addToCashBook && !isContraCash);
+
+  if (!isPureBank) {
+    // Optimistically update in-memory general transactions
+    allTimeGeneralTxList.push(formPayload);
+    allTimeTxList.push(formPayload);
+    currentLoadedTxList = filterListByFY(allTimeTxList);
+    currentGeneralTxList = filterListByFY(allTimeGeneralTxList);
+  }
 
   let mirrorPayload = null;
   if (entryTypeVal === 'Bank' && formPayload.bankSubtype === 'Inter-Bank Transfer (Contra)') {
-    const otherBank = (formPayload.bankAccount === "SBI Fixed Deposit") ? "State Bank of India" : "SBI Fixed Deposit";
+    const targetSelect = document.getElementById('targetBankAccountSelect');
+    const otherBank = (targetSelect && targetSelect.value && targetSelect.value !== formPayload.bankAccount)
+      ? targetSelect.value
+      : ((formPayload.bankAccount === "SBI Fixed Deposit") ? "State Bank of India" : "SBI Fixed Deposit");
     const mirrorMode = (mode === 'Receipt') ? 'Payment' : 'Receipt';
     mirrorPayload = {
       id: newId + "_mirror",
@@ -12760,10 +13382,10 @@ function handleFormSubmit(e) {
     };
   }
 
-  const saves = [
-    db.collection("transactions").doc(String(newId)).set(formPayload)
-  ];
-  const isContraCash = (entryTypeVal === 'Cash' && parsedType === 'Contra');
+  const saves = [];
+  if (!isPureBank) {
+    saves.push(db.collection("transactions").doc(String(newId)).set(formPayload));
+  }
   if (formPayload.entryType === 'Bank' || isContraCash) {
     const isContraEntry = isContraCash || formPayload.bankSubtype === 'Cash Deposit (Contra)' || formPayload.bankSubtype === 'Cash Withdrawal (Contra)';
     const bSubtype = isContraCash ? parsedSubtype : (formPayload.bankSubtype || '');
@@ -13340,6 +13962,17 @@ function onEditBankSubtypeChanged() {
   if (entryType === 'Bank' && accountGroup) {
     const isInternal = subtype.includes('Contra') || subtype.includes('Interest') || subtype.includes('Charges');
     accountGroup.style.display = isInternal ? 'none' : 'block';
+  }
+
+  const editTargetWrapper = document.getElementById('edit_targetBankAccountWrapper');
+  const editBankAccountLabel = document.querySelector('label[for="edit_bankAccountSelect"]');
+  if (subtype === 'Inter-Bank Transfer (Contra)') {
+    if (editTargetWrapper) editTargetWrapper.style.display = 'flex';
+    if (editBankAccountLabel) editBankAccountLabel.innerText = 'From Bank:';
+    updateTargetBankOptions('edit_bankAccountSelect', 'edit_targetBankAccountSelect', 'edit_targetBankAccountWrapper');
+  } else {
+    if (editTargetWrapper) editTargetWrapper.style.display = 'none';
+    if (editBankAccountLabel) editBankAccountLabel.innerText = 'Account:';
   }
 
   const editVrContainer = document.getElementById('edit_vrInputContainer');
@@ -14119,11 +14752,11 @@ function handleEditFormSubmit(e) {
   }
 
   const isAddLedgerEdit = (document.getElementById('edit_isAddLedgerType') && document.getElementById('edit_isAddLedgerType').checked);
-  const effectiveType = (entryTypeVal === 'Bank' && !isAddLedgerEdit) 
-    ? (bankSubtypeStr.includes('Interest') ? 'Bank Interest (Income)' : (bankSubtypeStr.includes('Contra') ? 'Contra' : (bankSubtypeStr || 'Bank'))) 
+  const effectiveType = (entryTypeVal === 'Bank' && !isAddLedgerEdit)
+    ? (bankSubtypeStr.includes('Interest') ? 'Bank Interest (Income)' : (bankSubtypeStr.includes('Contra') ? 'Contra' : (bankSubtypeStr || 'Bank')))
     : parsedType;
-  const effectiveSubtype = (entryTypeVal === 'Bank' && !isAddLedgerEdit) 
-    ? (bankSubtypeStr || "") 
+  const effectiveSubtype = (entryTypeVal === 'Bank' && !isAddLedgerEdit)
+    ? (bankSubtypeStr || "")
     : chosenSubtype;
   const effectiveCategory = (entryTypeVal === 'Bank' && !isAddLedgerEdit)
     ? (bankSubtypeStr || 'Bank')
@@ -15266,7 +15899,8 @@ function renderBankBookTransactions() {
                 <td class="num-col" style="font-weight: 700; color: #0369a1; text-align: right;">${formatCurrency(tx._runningBalance)}</td>
                 <td style="text-align: center; white-space: nowrap;">
                   ${combinedIconHtml}
-                  <button class="btn-action btn-table-action" style="background: #2563eb; color: #ffffff; border: none;" onclick="loadEntryForEdit('${cleanVr}', '${tx.id}', 'Bank')" title="Edit Entry">✏️</button>
+                  <button class="btn-action btn-table-action" style="background: #25d366; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="quickSendWhatsAppFromRow('${printVrTarget}', '${tx.id || ''}', '${isCredit ? 'Receipt' : 'Payment'}', this)" title="${tx.whatsappSent ? 'Resend via WhatsApp' : 'Send via WhatsApp'}">${WA_ICON_SVG}${tx.whatsappSent ? ' <span title="Sent" style="font-size: 0.75rem;">✓</span>' : ''}</button>
+                  <button class="btn-action btn-table-action" style="background: #2563eb; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="loadEntryForEdit('${cleanVr}', '${tx.id}', 'Bank')" title="Edit Entry">✏️</button>
                   ${printBtnHtml}
                 </td>
               </tr>
@@ -16022,9 +16656,10 @@ function formatSubMonthWithYear(subM, txDate) {
 
 // ============================================================
 // --- SUBSCRIPTIONS REPORT ---
-function getSubscriptionReceiptsPool() {
+function getSubscriptionReceiptsPool(customGenList, customBankList) {
   const pool = [];
   const seenKeys = new Set();
+  const seenVouchers = new Set();
 
   function resolveMemberInfo(rawName, directAddress = '') {
     let name = (rawName && rawName !== '-' && rawName !== '--') ? String(rawName).trim() : '';
@@ -16044,7 +16679,8 @@ function getSubscriptionReceiptsPool() {
   }
 
   // 1. Process General (Cash Book) Transactions
-  (currentGeneralTxList || []).forEach(tx => {
+  const genList = (typeof customGenList !== 'undefined' && customGenList) ? customGenList : ((typeof currentGeneralTxList !== 'undefined' && currentGeneralTxList) ? currentGeneralTxList : []);
+  genList.forEach(tx => {
     const amt = Number(tx.receipt || tx.amount || 0);
     const mode = (tx.mode || '').toLowerCase();
     const typeStr = (tx.type || tx.category || '').toLowerCase();
@@ -16119,6 +16755,11 @@ function getSubscriptionReceiptsPool() {
             const itemKey = `c_${tx.id || tx.vrNo}_split_${pIdx}`;
             if (!seenKeys.has(itemKey)) {
               seenKeys.add(itemKey);
+              const rawVr = String(tx.vrNo || tx.vr_no || tx.voucher_no || '').trim().toLowerCase();
+              const cleanVr = rawVr.replace(/\/b$/i, '').trim();
+              if (rawVr && rawVr !== '-' && rawVr !== '--') seenVouchers.add(rawVr);
+              if (tx.bankId || tx.bank_id) seenKeys.add(`b_${tx.bankId || tx.bank_id}`);
+
               pool.push({
                 ...tx,
                 id: tx.id ? `${tx.id}_sub_${pIdx}` : undefined,
@@ -16133,6 +16774,7 @@ function getSubscriptionReceiptsPool() {
                 subMonth: subM || 'Unknown Month',
                 particulars: item.description || item.desc || tx.particulars || '',
                 description: item.description || item.desc || tx.description || '',
+                isBankEntry: !!(tx.isBankEntry || (tx.vrNo && String(tx.vrNo).toLowerCase().endsWith('/b')) || (tx.entryType && String(tx.entryType).toLowerCase() === 'bank') || tx.bankAccount),
                 isSplitEntry: true
               });
             }
@@ -16200,6 +16842,11 @@ function getSubscriptionReceiptsPool() {
         const itemKey = `c_${tx.id || tx.vrNo}_textsplit_${pIdx}`;
         if (!seenKeys.has(itemKey)) {
           seenKeys.add(itemKey);
+          const rawVr = String(tx.vrNo || tx.vr_no || tx.voucher_no || '').trim().toLowerCase();
+          const cleanVr = rawVr.replace(/\/b$/i, '').trim();
+          if (rawVr && rawVr !== '-' && rawVr !== '--') seenVouchers.add(rawVr);
+          if (tx.bankId || tx.bank_id) seenKeys.add(`b_${tx.bankId || tx.bank_id}`);
+
           pool.push({
             ...tx,
             id: tx.id ? `${tx.id}_sub_${pIdx}` : undefined,
@@ -16214,6 +16861,7 @@ function getSubscriptionReceiptsPool() {
             particulars: partClean,
             description: partClean,
             subMonth: itemMonth || 'Unknown Month',
+            isBankEntry: !!(tx.isBankEntry || (tx.vrNo && String(tx.vrNo).toLowerCase().endsWith('/b')) || (tx.entryType && String(tx.entryType).toLowerCase() === 'bank') || tx.bankAccount),
             isSplitEntry: true
           });
         }
@@ -16225,29 +16873,48 @@ function getSubscriptionReceiptsPool() {
     // Strict exclusion of non-subscription cash categories
     const hasSubCash = typeStr.includes('subscription') || subStr.includes('subscription') || catStr.includes('subscription') || descStr.includes('subscription');
     const isExcludedCash = typeStr.includes('offering') || typeStr.includes('offertory') ||
-                           subStr.includes('offering') || subStr.includes('offertory') ||
-                           catStr.includes('offering') || catStr.includes('offertory') ||
-                           nameStr === 'offertory' || nameStr === 'offering' ||
-                           typeStr.includes('charity') || subStr.includes('charity') ||
-                           typeStr.includes('donation') || subStr.includes('donation') ||
-                           typeStr.includes('first fruit') || subStr.includes('first fruit');
+      subStr.includes('offering') || subStr.includes('offertory') ||
+      catStr.includes('offering') || catStr.includes('offertory') ||
+      nameStr === 'offertory' || nameStr === 'offering' ||
+      typeStr.includes('charity') || subStr.includes('charity') ||
+      typeStr.includes('donation') || subStr.includes('donation') ||
+      typeStr.includes('first fruit') || subStr.includes('first fruit');
 
     if (isExcludedCash && !hasSubCash) return;
     if (!hasSubCash) return;
 
+    let subMonth = formatSubMonthWithYear(tx.subMonth, tx.date);
+    if (!subMonth && fullText) {
+      subMonth = formatSubMonthWithYear(fullText, tx.date);
+    }
+    if (!subMonth && tx.date) {
+      const d = new Date(tx.date);
+      if (!isNaN(d.getTime())) {
+        const mNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+        subMonth = `${mNames[d.getMonth()]} ${d.getFullYear()}`;
+      }
+    }
+
     const key = tx.id ? `c_${tx.id}` : `vr_${tx.vrNo}_${tx.date}_${amt}`;
     if (!seenKeys.has(key)) {
       seenKeys.add(key);
+      const rawVr = String(tx.vrNo || tx.vr_no || tx.voucher_no || '').trim().toLowerCase();
+      const cleanVr = rawVr.replace(/\/b$/i, '').trim();
+      if (rawVr && rawVr !== '-' && rawVr !== '--') seenVouchers.add(rawVr);
+      if (tx.bankId || tx.bank_id) seenKeys.add(`b_${tx.bankId || tx.bank_id}`);
+
       pool.push({
         ...tx,
         accountName: memberName || tx.accountName,
-        address: resolvedAddr || tx.address || ''
+        address: resolvedAddr || tx.address || '',
+        subMonth: subMonth || tx.subMonth || 'Unknown Month',
+        isBankEntry: !!(tx.isBankEntry || (tx.vrNo && String(tx.vrNo).toLowerCase().endsWith('/b')) || (tx.entryType && String(tx.entryType).toLowerCase() === 'bank') || tx.bankAccount)
       });
     }
   });
 
   // 2. Process Bank Transactions (including split entries)
-  let bankList = (typeof loadedBankBookTransactions !== 'undefined' && loadedBankBookTransactions && loadedBankBookTransactions.length > 0)
+  let bankList = customBankList || (typeof loadedBankBookTransactions !== 'undefined' && loadedBankBookTransactions && loadedBankBookTransactions.length > 0)
     ? loadedBankBookTransactions
     : (typeof allTimeBankBookList !== 'undefined' ? filterListByFY(allTimeBankBookList) : []);
   if ((!bankList || bankList.length === 0) && typeof globalRawBankTransactions !== 'undefined' && globalRawBankTransactions && globalRawBankTransactions.length > 0) {
@@ -16270,8 +16937,9 @@ function getSubscriptionReceiptsPool() {
     if (!isReceipt) return;
 
     if (tx.id && seenKeys.has(`b_${tx.id}`)) return;
-    const linkedCashId = tx.cashId || tx.cash_id;
-    if (linkedCashId && seenKeys.has(`c_${linkedCashId}`)) return;
+
+    const rawVr = String(tx.vrNo || tx.vr_no || tx.voucher_no || '').trim().toLowerCase();
+    if (rawVr && rawVr !== '-' && rawVr !== '--' && seenVouchers.has(rawVr)) return;
 
     const fullText = (tx.particulars || tx.description || '').trim();
     let memberName = (tx.accountName && tx.accountName !== '-' && tx.accountName !== '--') ? tx.accountName.trim() : '';
@@ -16323,6 +16991,7 @@ function getSubscriptionReceiptsPool() {
             const itemKey = `b_${tx.id || tx.vrNo}_split_${pIdx}`;
             if (!seenKeys.has(itemKey)) {
               seenKeys.add(itemKey);
+              if (rawVr && rawVr !== '-' && rawVr !== '--') seenVouchers.add(rawVr);
               pool.push({
                 ...tx,
                 id: tx.id ? `${tx.id}_sub_${pIdx}` : undefined,
@@ -16400,6 +17069,7 @@ function getSubscriptionReceiptsPool() {
         const itemKey = `b_${tx.id || tx.vrNo}_textsplit_${pIdx}`;
         if (!seenKeys.has(itemKey)) {
           seenKeys.add(itemKey);
+          if (rawVr && rawVr !== '-' && rawVr !== '--') seenVouchers.add(rawVr);
           pool.push({
             ...tx,
             id: tx.id ? `${tx.id}_sub_${pIdx}` : undefined,
@@ -16428,13 +17098,14 @@ function getSubscriptionReceiptsPool() {
     }
 
     // Case C: Standard single bank transaction
-    const hasSubBank = typeStr.includes('subscription') || subStr.includes('subscription') || descStr.includes('subscription');
+    const catStr = (tx.category || '').toLowerCase();
+    const hasSubBank = typeStr.includes('subscription') || subStr.includes('subscription') || descStr.includes('subscription') || catStr.includes('subscription');
     const isExcludedBank = typeStr.includes('offering') || typeStr.includes('offertory') ||
-                           subStr.includes('offering') || subStr.includes('offertory') ||
-                           nameStr === 'offertory' || nameStr === 'offering' ||
-                           typeStr.includes('charity') || subStr.includes('charity') ||
-                           typeStr.includes('donation') || subStr.includes('donation') ||
-                           typeStr.includes('first fruit') || subStr.includes('first fruit');
+      subStr.includes('offering') || subStr.includes('offertory') ||
+      nameStr === 'offertory' || nameStr === 'offering' ||
+      typeStr.includes('charity') || subStr.includes('charity') ||
+      typeStr.includes('donation') || subStr.includes('donation') ||
+      typeStr.includes('first fruit') || subStr.includes('first fruit');
 
     if (isExcludedBank && !hasSubBank) return;
     if (!hasSubBank) return;
@@ -16455,6 +17126,7 @@ function getSubscriptionReceiptsPool() {
       const key = tx.id ? `b_${tx.id}` : `bvr_${tx.vrNo}_${tx.date}_${amt}`;
       if (!seenKeys.has(key)) {
         seenKeys.add(key);
+        if (rawVr && rawVr !== '-' && rawVr !== '--') seenVouchers.add(rawVr);
         pool.push({
           ...tx,
           accountName: memberName || tx.accountName,
@@ -16578,7 +17250,19 @@ function renderSubscriptionsReport() {
 
   sortedMembers.forEach(mapKey => {
     const data = memberMap[mapKey];
-    const mName = data.memberName;
+    let mName = formatSubscriptionCleanName(data.memberName);
+    // Cleaned via formatSubscriptionCleanName
+
+
+
+
+
+
+
+
+    if (!/^(Br|Pr|Sr|Evg)\.?\s+/i.test(mName)) {
+      mName = `Br. ${mName}`;
+    }
     const mAddr = data.address;
     let displayName = `<span style="line-height: 1.2; word-break: break-word;">${mName}</span>`;
     if (mAddr) displayName += `<span class="print-hide-address"><br><span style="font-size:0.75rem; color:#64748b; font-weight:normal; white-space: normal;">${mAddr}</span></span>`;
@@ -16802,12 +17486,22 @@ function renderMemberStatementReport() {
   const seenStmtKeys = new Set();
   (allTimeGeneralTxList || []).forEach(tx => {
     if (tx.id) seenStmtKeys.add(`c_${tx.id}`);
+    if (tx.bankId || tx.bank_id) seenStmtKeys.add(`b_${tx.bankId || tx.bank_id}`);
+    const rawVr = String(tx.vrNo || tx.vr_no || tx.voucher_no || '').trim().toLowerCase();
+    const cleanVr = rawVr.replace(/\/b$/i, '').trim();
+    if (rawVr && rawVr !== '-' && rawVr !== '--') seenStmtKeys.add(`vr_${rawVr}`);
+    if (cleanVr && cleanVr !== '-' && cleanVr !== '--') seenStmtKeys.add(`vr_${cleanVr}`);
     combinedTxs.push(tx);
   });
   (allTimeBankBookList || []).forEach(tx => {
     if (tx.id && seenStmtKeys.has(`b_${tx.id}`)) return;
     const linkedCashId = tx.cashId || tx.cash_id;
     if (linkedCashId && seenStmtKeys.has(`c_${linkedCashId}`)) return;
+    if (tx.id && seenStmtKeys.has(`c_${tx.id}`)) return;
+    const rawVr = String(tx.vrNo || tx.vr_no || tx.voucher_no || '').trim().toLowerCase();
+    const cleanVr = rawVr.replace(/\/b$/i, '').trim();
+    if (rawVr && rawVr !== '-' && rawVr !== '--' && seenStmtKeys.has(`vr_${rawVr}`)) return;
+    if (cleanVr && cleanVr !== '-' && cleanVr !== '--' && seenStmtKeys.has(`vr_${cleanVr}`)) return;
     if (tx.id) seenStmtKeys.add(`b_${tx.id}`);
     combinedTxs.push({
       ...tx,
@@ -16829,8 +17523,8 @@ function renderMemberStatementReport() {
 
     // Exclude offerings and internal bank transfers/contra/interest from Member Statement
     if (combinedStr.includes('offering') || combinedStr.includes('offertory') || combinedStr.includes('contra') ||
-        combinedStr.includes('inter-bank transfer') || combinedStr.includes('bank interest') || combinedStr.includes('bank charges') ||
-        descStr.includes('cash deposit') || descStr.includes('cash withdrawal')) {
+      combinedStr.includes('inter-bank transfer') || combinedStr.includes('bank interest') || combinedStr.includes('bank charges') ||
+      descStr.includes('cash deposit') || descStr.includes('cash withdrawal')) {
       return false;
     }
 
@@ -18481,7 +19175,7 @@ function renderDynamicRow(tx, isBoth, isTxRcpt) {
         <td class="num-col ${isTxRcpt ? 'rcpt-val' : 'pmt-val'}" style="font-weight: 700; color: ${isTxRcpt ? '#047857' : '#b91c1c'}; text-align: right;">${formatCurrency(amt)}</td>
       `}
       <td style="text-align: center; white-space: nowrap;" class="editor-only">
-        <button class="btn-action btn-table-action" style="background: #0f172a; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="openTransactionDetailModal('${cv.replace(/'/g, "\\'")}')" title="View Details">👁️</button>
+        <button class="btn-action btn-table-action" style="background: #25d366; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="quickSendWhatsAppFromRow('${cv.replace(/'/g, "\\'")}', '${tx.id || ''}', '${isTxRcpt ? 'Receipt' : 'Payment'}', this)" title="${tx.whatsappSent ? 'Resend via WhatsApp' : 'Send via WhatsApp'}">${WA_ICON_SVG}${tx.whatsappSent ? ' <span title="Sent" style="font-size: 0.75rem;">✓</span>' : ''}</button>
         <button class="btn-action btn-table-action" style="background: #2563eb; color: #ffffff; border: none; border-radius: 6px; padding: 4px 8px;" onclick="loadEntryForEdit('${cv.replace(/'/g, "\\'")}')" title="Edit Entry">✏️</button>
         <button class="btn-action btn-table-action" style="background:${isTxRcpt ? '#059669' : '#dc2626'};color:#fff;border:none;border-radius:6px;padding:4px 8px;" onclick="${isTxRcpt ? 'openReceiptModalByVrNo' : 'openPaymentVoucherModalByVrNo'}('${cv.replace(/'/g, "\\'")}')" title="${isTxRcpt ? 'Print Receipt' : 'Print Voucher'}">&#x1F9FE;</button>
       </td>
@@ -18775,7 +19469,8 @@ document.addEventListener('keydown', (e) => {
       }
     }
   }
-});
+}
+);
 
 // --- CUSTOM ALERT UI ---
 function showAlert(message, type = 'info') {
@@ -19201,15 +19896,20 @@ function handleSplitFormSubmit(e) {
       const newId = Date.now().toString() + Math.floor(Math.random() * 1000).toString().padStart(3, '0') + index;
       formPayload.id = newId;
 
-      // Optimistically push to local general transactions
-      allTimeGeneralTxList.push(formPayload);
-      allTimeTxList.push(formPayload);
-
-      saves.push(db.collection("transactions").doc(String(newId)).set(formPayload));
+      const isPureBankSplit = (entryTypeVal === 'Bank' && !(document.getElementById('addToCashBook') && document.getElementById('addToCashBook').checked) && !(entryTypeVal === 'Cash' && items.some(it => it.type === 'Contra')));
+      if (!isPureBankSplit) {
+        // Optimistically push to local general transactions
+        allTimeGeneralTxList.push(formPayload);
+        allTimeTxList.push(formPayload);
+        saves.push(db.collection("transactions").doc(String(newId)).set(formPayload));
+      }
     });
 
-    currentLoadedTxList = filterListByFY(allTimeTxList);
-    currentGeneralTxList = filterListByFY(allTimeGeneralTxList);
+    const isPureBankOverall = (entryTypeVal === 'Bank' && !(document.getElementById('addToCashBook') && document.getElementById('addToCashBook').checked) && !(entryTypeVal === 'Cash' && items.some(it => it.type === 'Contra')));
+    if (!isPureBankOverall) {
+      currentLoadedTxList = filterListByFY(allTimeTxList);
+      currentGeneralTxList = filterListByFY(allTimeGeneralTxList);
+    }
 
     const isContraCash = (entryTypeVal === 'Cash' && items.some(it => it.type === 'Contra'));
     if (entryTypeVal === 'Bank' || isContraCash) {
@@ -19306,3 +20006,5 @@ function handleSplitFormSubmit(e) {
     if (typeof hideGlobalLoading === 'function') hideGlobalLoading();
   }
 }
+
+

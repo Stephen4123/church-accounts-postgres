@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS members (
     title VARCHAR(50) DEFAULT '',
     nickname VARCHAR(100) DEFAULT '',
     name VARCHAR(255) NOT NULL,
+    first_name VARCHAR(255) DEFAULT '',
+    initial_name VARCHAR(100) DEFAULT '',
     phone VARCHAR(50) DEFAULT '',
     address TEXT DEFAULT '',
     family_head VARCHAR(255) DEFAULT '',

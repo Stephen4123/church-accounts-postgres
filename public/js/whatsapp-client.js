@@ -2,13 +2,37 @@
 
 let waPollInterval = null;
 
+async function safeFetchJson(url, options = {}) {
+  const res = await fetch(url, options);
+  const text = await res.text();
+  let json = null;
+  if (text) {
+    try {
+      json = JSON.parse(text);
+    } catch (_) {}
+  }
+  if (!res.ok) {
+    let errorMsg = (json && json.message) || (text && text.length < 200 ? text : null);
+    if (!errorMsg) {
+      if (res.status === 502 || res.status === 503) {
+        errorMsg = 'Server is currently restarting or deploying. Please wait 10-15 seconds and try again.';
+      } else {
+        errorMsg = `Server error ${res.status}: ${res.statusText || 'Unable to connect'}`;
+      }
+    }
+    throw new Error(errorMsg);
+  }
+  return json || {};
+}
+
 async function getWhatsAppStatusSafe() {
   try {
     const res = await fetch('/api/whatsapp/status', {
       headers: { 'Cache-Control': 'no-cache' }
     });
     if (!res.ok) throw new Error('Status HTTP ' + res.status);
-    return await res.json();
+    const text = await res.text();
+    return text ? JSON.parse(text) : null;
   } catch (e) {
     console.warn('[WhatsApp] Status fetch failed:', e);
     return null;
@@ -128,8 +152,7 @@ async function triggerWhatsAppConnect() {
   if (qrImg) qrImg.style.display = 'none';
 
   try {
-    const res = await fetch('/api/whatsapp/connect', { method: 'POST' });
-    const data = await res.json();
+    const data = await safeFetchJson('/api/whatsapp/connect', { method: 'POST' });
     if (data && data.qrCodeDataUrl) {
       if (qrImg) {
         qrImg.src = data.qrCodeDataUrl;
@@ -154,7 +177,7 @@ async function triggerWhatsAppDisconnect() {
     btnDisconnect.innerHTML = '<span>⏳</span> Logging out...';
   }
   try {
-    await fetch('/api/whatsapp/disconnect', { method: 'POST' });
+    await safeFetchJson('/api/whatsapp/disconnect', { method: 'POST' });
     alert('WhatsApp disconnected successfully.');
     loadWhatsAppSettingsStatus();
   } catch (err) {
@@ -179,7 +202,7 @@ async function sendWhatsAppTestMessage() {
   }
 
   try {
-    const response = await fetch('/api/whatsapp/send-text', {
+    const res = await safeFetchJson('/api/whatsapp/send-text', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -187,7 +210,6 @@ async function sendWhatsAppTestMessage() {
         text: '샬롬! IPC Horeb Church Accounts WhatsApp Automation test message successfully delivered! 🕊️'
       })
     });
-    const res = await response.json();
     if (res && res.success) {
       alert(`✅ Test message successfully sent to ${phone}!`);
       phoneInput.value = '';

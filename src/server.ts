@@ -137,11 +137,16 @@ async function startServer() {
       console.log(`🌐 Ready for Render Deployment with PostgreSQL`);
       console.log(`====================================================`);
 
-      // Initialize WhatsApp Web service in background
+      // Only auto-restore WhatsApp Web service if previous authenticated session exists
       setTimeout(() => {
-        whatsappService.initialize().catch((err) => {
-          console.log('ℹ️ WhatsApp service standby (scan QR in Settings -> WhatsApp to connect):', err?.message);
-        });
+        if (whatsappService.hasSavedCredentials()) {
+          console.log('🔄 Restoring saved WhatsApp Web session...');
+          whatsappService.initialize().catch((err) => {
+            console.log('ℹ️ WhatsApp session restore notice:', err?.message);
+          });
+        } else {
+          console.log('ℹ️ WhatsApp service standby (scan QR in Settings -> WhatsApp to connect)');
+        }
       }, 1500);
     });
   } catch (err: any) {

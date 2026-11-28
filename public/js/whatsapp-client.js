@@ -85,7 +85,9 @@ async function loadWhatsAppSettingsStatus() {
     if (qrPlaceholder) qrPlaceholder.style.display = 'none';
     if (connectedState) connectedState.style.display = 'none';
     if (qrImg) {
-      qrImg.src = res.qrCodeDataUrl;
+      if (qrImg.src !== res.qrCodeDataUrl) {
+        qrImg.src = res.qrCodeDataUrl;
+      }
       qrImg.style.display = 'block';
     }
     if (btnConnect) {
@@ -101,11 +103,14 @@ async function loadWhatsAppSettingsStatus() {
   } else if (res.status === 'connecting') {
     if (dot) dot.style.background = '#3b82f6';
     if (text) text.innerText = 'Generating QR Code...';
-    if (qrPlaceholder) {
-      qrPlaceholder.style.display = 'block';
-      qrPlaceholder.innerHTML = '<div style="font-size:2rem;margin-bottom:8px;">⏳</div>Generating QR Code... Please wait.';
+    // If we already have a QR image visible, keep showing it while connecting
+    if (!qrImg || !qrImg.src || !qrImg.src.startsWith('data:image')) {
+      if (qrPlaceholder) {
+        qrPlaceholder.style.display = 'block';
+        qrPlaceholder.innerHTML = '<div style="font-size:2rem;margin-bottom:8px;">⏳</div>Generating QR Code... Please wait.';
+      }
+      if (qrImg) qrImg.style.display = 'none';
     }
-    if (qrImg) qrImg.style.display = 'none';
     if (connectedState) connectedState.style.display = 'none';
     if (btnConnect) btnConnect.style.display = 'none';
     if (btnDisconnect) btnDisconnect.style.display = 'none';
@@ -121,7 +126,10 @@ async function loadWhatsAppSettingsStatus() {
       qrPlaceholder.style.display = 'block';
       qrPlaceholder.innerHTML = '<div style="font-size:2.2rem;margin-bottom:8px;">📷</div>Click <strong>"Connect WhatsApp"</strong> below to generate a QR Code.';
     }
-    if (qrImg) qrImg.style.display = 'none';
+    if (qrImg) {
+      qrImg.src = '';
+      qrImg.style.display = 'none';
+    }
     if (connectedState) connectedState.style.display = 'none';
     if (btnConnect) {
       btnConnect.style.display = 'inline-flex';
@@ -140,6 +148,8 @@ async function triggerWhatsAppConnect() {
   const btnConnect = document.getElementById('btnConnectWA');
   const qrPlaceholder = document.getElementById('waQrPlaceholder');
   const qrImg = document.getElementById('waQrImage');
+  const text = document.getElementById('waStatusText');
+  const dot = document.getElementById('waStatusDot');
 
   if (btnConnect) {
     btnConnect.disabled = true;
@@ -150,6 +160,8 @@ async function triggerWhatsAppConnect() {
     qrPlaceholder.innerHTML = '<div style="font-size:2rem;margin-bottom:8px;">⏳</div>Starting WhatsApp Web session & generating QR...';
   }
   if (qrImg) qrImg.style.display = 'none';
+  if (dot) dot.style.background = '#3b82f6';
+  if (text) text.innerText = 'Generating QR Code...';
 
   try {
     const data = await safeFetchJson('/api/whatsapp/connect', { method: 'POST' });
@@ -159,13 +171,21 @@ async function triggerWhatsAppConnect() {
         qrImg.style.display = 'block';
       }
       if (qrPlaceholder) qrPlaceholder.style.display = 'none';
+      if (dot) dot.style.background = '#f59e0b';
+      if (text) text.innerText = 'Scan QR Code with Phone';
     }
-    setTimeout(loadWhatsAppSettingsStatus, 800);
+    if (!waPollInterval) {
+      waPollInterval = setInterval(loadWhatsAppSettingsStatus, 2500);
+    }
   } catch (err) {
     console.error('Connect failed:', err);
     alert('Failed to connect: ' + (err.message || err));
+    loadWhatsAppSettingsStatus();
   } finally {
-    if (btnConnect) btnConnect.disabled = false;
+    if (btnConnect) {
+      btnConnect.disabled = false;
+      btnConnect.innerHTML = '<span>🔄</span> Refresh QR';
+    }
   }
 }
 

@@ -37,6 +37,17 @@ class WhatsAppService {
     }
   }
 
+  public hasSavedCredentials(): boolean {
+    try {
+      const credsFile = path.join(this.sessionDir, 'creds.json');
+      if (!fs.existsSync(credsFile)) return false;
+      const data = JSON.parse(fs.readFileSync(credsFile, 'utf8'));
+      return !!(data && data.me && data.me.id);
+    } catch {
+      return false;
+    }
+  }
+
   public getState(): WhatsAppServiceState {
     return {
       status: this.status,
@@ -48,24 +59,61 @@ class WhatsAppService {
     };
   }
 
-  public async initialize(): Promise<void> {
-    // If already connected or connecting, return
-    if (this.sock && this.status === 'connected') {
-      return;
+  public async connectOrGetQr(): Promise<WhatsAppServiceState> {
+    if (this.status === 'connected') {
+      return this.getState();
     }
-    if (this.isConnecting) {
+
+    // If QR is already ready and available, return it immediately
+    if (this.status === 'qr_ready' && this.qrCodeDataUrl) {
+      return this.getState();
+    }
+
+    // If not currently connecting, initiate fresh connection
+    if (!this.isConnecting || !this.sock) {
+      await this.startSocket(true);
+    }
+
+    // Wait up to 10 seconds for QR code generation
+    return new Promise<WhatsAppServiceState>((resolve) => {
+      const timeout = setTimeout(() => {
+        resolve(this.getState());
+      }, 10000);
+
+      const checkInterval = setInterval(() => {
+        if (this.qrCodeDataUrl || this.status === 'connected' || this.status === 'qr_ready') {
+          clearInterval(checkInterval);
+          clearTimeout(timeout);
+          resolve(this.getState());
+        }
+      }, 200);
+    });
+  }
+
+  public async startSocket(forceFresh: boolean = false): Promise<void> {
+    if (!forceFresh && this.sock && this.status === 'connected') {
       return;
     }
 
-    // Check if session directory has creds
-    const credsFile = path.join(this.sessionDir, 'creds.json');
-    const hasCreds = fs.existsSync(credsFile);
+    // Clean up any dead or hanging previous socket
+    if (this.sock) {
+      try {
+        this.sock.end(undefined);
+      } catch (_) {}
+      this.sock = null;
+    }
+
+    // If requesting fresh QR code and not currently connected, ensure clean session
+    if (forceFresh && !this.hasSavedCredentials()) {
+      this.cleanupSession();
+    }
+
+    this.isConnecting = true;
+    this.status = 'connecting';
+    this.qrCodeDataUrl = null;
+    this.lastError = null;
 
     try {
-      this.isConnecting = true;
-      this.status = 'connecting';
-      this.lastError = null;
-
       const { state, saveCreds } = await useMultiFileAuthState(this.sessionDir);
 
       this.sock = makeWASocket({
@@ -84,6 +132,7 @@ class WhatsAppService {
           try {
             this.qrCodeDataUrl = await QRCode.toDataURL(qr, { margin: 2, scale: 6 });
             this.status = 'qr_ready';
+            this.isConnecting = false;
             console.log('📱 WhatsApp QR code ready for scanning');
           } catch (qrErr: any) {
             console.error('Failed to generate QR Data URL:', qrErr);
@@ -93,24 +142,24 @@ class WhatsAppService {
         if (connection === 'close') {
           this.isConnecting = false;
           const statusCode = (lastDisconnect?.error as any)?.output?.statusCode;
-          const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
+          const isLoggedOut = statusCode === DisconnectReason.loggedOut;
+          const isQrTimeout = statusCode === 408;
 
-          console.log(`🔌 WhatsApp connection closed. StatusCode: ${statusCode}. Reconnecting: ${shouldReconnect}`);
+          console.log(`🔌 WhatsApp connection closed. StatusCode: ${statusCode}. LoggedOut: ${isLoggedOut}`);
 
-          if (statusCode === DisconnectReason.loggedOut) {
+          if (isLoggedOut || isQrTimeout) {
             this.status = 'disconnected';
             this.connectedPhone = null;
             this.connectedName = null;
             this.qrCodeDataUrl = null;
-            this.lastError = 'Logged out from mobile device';
             this.cleanupSession();
           } else {
             this.status = 'disconnected';
-            this.qrCodeDataUrl = null;
             this.lastError = lastDisconnect?.error ? String(lastDisconnect.error) : 'Connection closed';
-            if (shouldReconnect) {
+            // Only auto-reconnect if we were previously authenticated with a phone
+            if (this.hasSavedCredentials() && !isLoggedOut) {
               setTimeout(() => {
-                this.initialize().catch((err) => console.error('Auto-reconnect error:', err));
+                this.startSocket(false).catch((err) => console.error('Auto-reconnect error:', err));
               }, 4000);
             }
           }
@@ -137,6 +186,10 @@ class WhatsAppService {
       this.lastError = err?.message || String(err);
       console.error('Error starting WhatsApp client:', err);
     }
+  }
+
+  public async initialize(): Promise<void> {
+    await this.startSocket(false);
   }
 
   public async logout(): Promise<void> {

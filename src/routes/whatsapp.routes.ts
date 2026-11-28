@@ -4,9 +4,9 @@ import { optionalAuth } from '../middleware/auth';
 
 const router = Router();
 
-// GET /api/whatsapp/status
+// GET/ALL /api/whatsapp/status
 // Check current connection status, QR code if waiting, or connected user details
-router.get('/status', optionalAuth, async (req: Request, res: Response) => {
+router.all('/status', optionalAuth, async (req: Request, res: Response) => {
   try {
     const state = whatsappService.getState();
     return res.json({ success: true, ...state });
@@ -15,9 +15,9 @@ router.get('/status', optionalAuth, async (req: Request, res: Response) => {
   }
 });
 
-// POST /api/whatsapp/connect
+// POST/ALL /api/whatsapp/connect
 // Initiates WhatsApp connection and generates QR code if needed
-router.post('/connect', optionalAuth, async (req: Request, res: Response) => {
+router.all('/connect', optionalAuth, async (req: Request, res: Response) => {
   try {
     const state = await whatsappService.connectOrGetQr();
     return res.json({ success: true, ...state });
@@ -26,9 +26,9 @@ router.post('/connect', optionalAuth, async (req: Request, res: Response) => {
   }
 });
 
-// POST /api/whatsapp/disconnect
+// POST/ALL /api/whatsapp/disconnect
 // Logs out and clears the stored session
-router.post('/disconnect', optionalAuth, async (req: Request, res: Response) => {
+router.all('/disconnect', optionalAuth, async (req: Request, res: Response) => {
   try {
     await whatsappService.logout();
     const state = whatsappService.getState();

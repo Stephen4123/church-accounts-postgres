@@ -2,8 +2,34 @@
 
 let waPollInterval = null;
 
+function getWhatsAppApiUrl(path) {
+  if (!path) return '';
+  if (path.startsWith('http')) return path;
+  let base = '';
+  if (typeof window !== 'undefined' && window.CHURCH_API_BASE) {
+    base = window.CHURCH_API_BASE;
+  } else if (typeof window !== 'undefined' && window.location.hostname.includes('onrender.com')) {
+    base = '';
+  } else if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+    base = window.location.port === '5000' ? '' : 'http://localhost:5000';
+  } else {
+    base = 'https://church-accounts-portal.onrender.com';
+  }
+  const cleanBase = base.endsWith('/') ? base.slice(0, -1) : base;
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  return `${cleanBase}${cleanPath}`;
+}
+window.getWhatsAppApiUrl = getWhatsAppApiUrl;
+
 async function safeFetchJson(url, options = {}) {
-  const res = await fetch(url, options);
+  const fullUrl = getWhatsAppApiUrl(url);
+  const token = (typeof localStorage !== 'undefined') ? localStorage.getItem('church_token') : null;
+  const headers = { ...(options.headers || {}) };
+  if (token && !headers['Authorization'] && !headers['authorization']) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
+  const res = await fetch(fullUrl, { ...options, headers });
   const text = await res.text();
   let json = null;
   if (text) {
@@ -16,6 +42,8 @@ async function safeFetchJson(url, options = {}) {
     if (!errorMsg) {
       if (res.status === 502 || res.status === 503) {
         errorMsg = 'Server is currently restarting or deploying. Please wait 10-15 seconds and try again.';
+      } else if (res.status === 405) {
+        errorMsg = 'Method not allowed (405). Please verify backend connectivity to ' + fullUrl;
       } else {
         errorMsg = `Server error ${res.status}: ${res.statusText || 'Unable to connect'}`;
       }
@@ -27,9 +55,12 @@ async function safeFetchJson(url, options = {}) {
 
 async function getWhatsAppStatusSafe() {
   try {
-    const res = await fetch('/api/whatsapp/status', {
-      headers: { 'Cache-Control': 'no-cache' }
-    });
+    const fullUrl = getWhatsAppApiUrl('/api/whatsapp/status');
+    const token = (typeof localStorage !== 'undefined') ? localStorage.getItem('church_token') : null;
+    const headers = { 'Cache-Control': 'no-cache' };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    const res = await fetch(fullUrl, { headers });
     if (!res.ok) throw new Error('Status HTTP ' + res.status);
     const text = await res.text();
     return text ? JSON.parse(text) : null;

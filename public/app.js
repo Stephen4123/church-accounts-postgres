@@ -10271,8 +10271,9 @@ async function shareReceiptWhatsApp() {
       waBtn.innerHTML = '⏳ Sending PNG...';
     }
 
-    // Direct native fetch to avoid dependency on any global objects
-    const statusRes = await fetch('/api/whatsapp/status', { headers: { 'Cache-Control': 'no-cache' } });
+    // Direct fetch with absolute backend resolution to avoid static server 405 errors
+    const statusUrl = (typeof getWhatsAppApiUrl === 'function') ? getWhatsAppApiUrl('/api/whatsapp/status') : (window.CHURCH_API_BASE ? `${window.CHURCH_API_BASE}/api/whatsapp/status` : '/api/whatsapp/status');
+    const statusRes = await fetch(statusUrl, { headers: { 'Cache-Control': 'no-cache' } });
     const waStatus = await statusRes.json();
 
     if (waStatus && waStatus.status === 'connected') {
@@ -10282,7 +10283,8 @@ async function shareReceiptWhatsApp() {
       const base64Data = canvas.toDataURL('image/png');
       const filename = (typeof getReceiptFilename === 'function' ? getReceiptFilename() : `Receipt_${vrNo}`) + '.png';
 
-      const postRes = await fetch('/api/whatsapp/send-image', {
+      const postUrl = (typeof getWhatsAppApiUrl === 'function') ? getWhatsAppApiUrl('/api/whatsapp/send-image') : (window.CHURCH_API_BASE ? `${window.CHURCH_API_BASE}/api/whatsapp/send-image` : '/api/whatsapp/send-image');
+      const postRes = await fetch(postUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -10904,7 +10906,8 @@ async function sharePaymentVoucherWhatsApp() {
       waBtn.innerHTML = '⏳ Sending PNG...';
     }
 
-    const statusRes = await fetch('/api/whatsapp/status', { headers: { 'Cache-Control': 'no-cache' } });
+    const statusUrl = (typeof getWhatsAppApiUrl === 'function') ? getWhatsAppApiUrl('/api/whatsapp/status') : (window.CHURCH_API_BASE ? `${window.CHURCH_API_BASE}/api/whatsapp/status` : '/api/whatsapp/status');
+    const statusRes = await fetch(statusUrl, { headers: { 'Cache-Control': 'no-cache' } });
     const waStatus = await statusRes.json();
 
     if (waStatus && waStatus.status === 'connected') {
@@ -10914,7 +10917,8 @@ async function sharePaymentVoucherWhatsApp() {
       const base64Data = canvas.toDataURL('image/png');
       const filename = (typeof getPaymentVoucherFilename === 'function' ? getPaymentVoucherFilename() : `Voucher_${vrNo}`) + '.png';
 
-      const postRes = await fetch('/api/whatsapp/send-image', {
+      const postUrl = (typeof getWhatsAppApiUrl === 'function') ? getWhatsAppApiUrl('/api/whatsapp/send-image') : (window.CHURCH_API_BASE ? `${window.CHURCH_API_BASE}/api/whatsapp/send-image` : '/api/whatsapp/send-image');
+      const postRes = await fetch(postUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

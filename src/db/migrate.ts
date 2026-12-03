@@ -51,6 +51,12 @@ export async function migrate(): Promise<void> {
         ALTER TABLE members ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE;
         ALTER TABLE members ADD COLUMN IF NOT EXISTS first_name VARCHAR(255) DEFAULT '';
         ALTER TABLE members ADD COLUMN IF NOT EXISTS initial_name VARCHAR(100) DEFAULT '';
+
+        CREATE TABLE IF NOT EXISTS whatsapp_auth_files (
+            file_name VARCHAR(255) PRIMARY KEY,
+            content TEXT NOT NULL,
+            updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+        );
       `).catch((e) => console.warn('Column creation warning:', e.message));
 
       if (fs.existsSync(schemaPath)) {

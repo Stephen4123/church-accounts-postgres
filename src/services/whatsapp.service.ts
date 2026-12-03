@@ -2,12 +2,16 @@ import makeWASocket, {
   DisconnectReason,
   useMultiFileAuthState,
   WASocket,
-  ConnectionState
+  ConnectionState,
+  fetchLatestWaWebVersion,
+  fetchLatestBaileysVersion,
+  Browsers
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
 import QRCode from 'qrcode';
 import path from 'path';
 import fs from 'fs';
+import { query, isPostgres } from '../db';
 
 export type WhatsAppStatus = 'disconnected' | 'connecting' | 'qr_ready' | 'connected';
 
@@ -29,11 +33,124 @@ class WhatsAppService {
   private lastError: string | null = null;
   private sessionDir: string;
   private isConnecting: boolean = false;
+  private dbSyncTimer: NodeJS.Timeout | null = null;
+  private isSyncingDb: boolean = false;
+  private dbRestoreAttempted: boolean = false;
+  private authTableEnsured: boolean = false;
+  private socketSeq: number = 0;
 
   constructor() {
     this.sessionDir = path.join(process.cwd(), 'data', 'whatsapp_session');
     if (!fs.existsSync(this.sessionDir)) {
       fs.mkdirSync(this.sessionDir, { recursive: true });
+    }
+  }
+
+  private async ensureAuthTable(): Promise<void> {
+    if (!isPostgres() || this.authTableEnsured) return;
+    await query(`
+      CREATE TABLE IF NOT EXISTS whatsapp_auth_files (
+        file_name VARCHAR(255) PRIMARY KEY,
+        content TEXT NOT NULL,
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    this.authTableEnsured = true;
+  }
+
+  private formatPhoneDisplay(rawId: string | undefined): string | null {
+    if (!rawId) return null;
+    const rawDigits = rawId.split(':')[0].split('@')[0].replace(/\D/g, '');
+    if (!rawDigits) return null;
+    return rawDigits.startsWith('91') && rawDigits.length === 12
+      ? `+91 ${rawDigits.slice(2)}`
+      : `+${rawDigits}`;
+  }
+
+  /**
+   * Restores Baileys multi-file auth session from PostgreSQL so Render restarts keep the linked number.
+   */
+  public async restoreSessionFromDb(): Promise<boolean> {
+    this.dbRestoreAttempted = true;
+    if (!isPostgres()) return this.hasSavedCredentials();
+
+    try {
+      await this.ensureAuthTable();
+      const res = await query('SELECT file_name, content FROM whatsapp_auth_files');
+      if (!res.rows || res.rows.length === 0) {
+        return this.hasSavedCredentials();
+      }
+
+      if (!fs.existsSync(this.sessionDir)) {
+        fs.mkdirSync(this.sessionDir, { recursive: true });
+      }
+
+      for (const row of res.rows) {
+        const safeName = path.basename(String(row.file_name || ''));
+        if (!safeName) continue;
+        fs.writeFileSync(path.join(this.sessionDir, safeName), String(row.content || ''), 'utf8');
+      }
+
+      // Populate preview phone/name if creds.json exists
+      try {
+        const credsPath = path.join(this.sessionDir, 'creds.json');
+        if (fs.existsSync(credsPath)) {
+          const creds = JSON.parse(fs.readFileSync(credsPath, 'utf8'));
+          if (creds?.me?.id) {
+            this.connectedPhone = this.formatPhoneDisplay(creds.me.id) || this.connectedPhone;
+            this.connectedName = creds.me.name || this.connectedName || 'Connected WhatsApp Account';
+          }
+        }
+      } catch (_) {}
+
+      console.log(`✅ Restored ${res.rows.length} WhatsApp session file(s) from PostgreSQL`);
+      return this.hasSavedCredentials();
+    } catch (err: any) {
+      console.warn('⚠️ Could not restore WhatsApp session from DB:', err?.message || err);
+      return this.hasSavedCredentials();
+    }
+  }
+
+  private scheduleDbSync(): void {
+    if (!isPostgres()) return;
+    if (this.dbSyncTimer) clearTimeout(this.dbSyncTimer);
+    this.dbSyncTimer = setTimeout(() => {
+      this.syncSessionToDb().catch((err) => {
+        console.warn('WhatsApp DB sync warning:', err?.message || err);
+      });
+    }, 600);
+  }
+
+  public async syncSessionToDb(): Promise<void> {
+    if (!isPostgres() || this.isSyncingDb) return;
+    if (!fs.existsSync(this.sessionDir)) return;
+
+    this.isSyncingDb = true;
+    try {
+      await this.ensureAuthTable();
+      const files = fs.readdirSync(this.sessionDir).filter((f) => {
+        const full = path.join(this.sessionDir, f);
+        return fs.statSync(full).isFile();
+      });
+
+      for (const fileName of files) {
+        const content = fs.readFileSync(path.join(this.sessionDir, fileName), 'utf8');
+        await query(
+          `INSERT INTO whatsapp_auth_files (file_name, content, updated_at)
+           VALUES ($1, $2, CURRENT_TIMESTAMP)
+           ON CONFLICT (file_name) DO UPDATE
+           SET content = EXCLUDED.content, updated_at = CURRENT_TIMESTAMP`,
+          [fileName, content]
+        );
+      }
+
+      if (files.length > 0) {
+        await query('DELETE FROM whatsapp_auth_files WHERE NOT (file_name = ANY($1::text[]))', [files]);
+      }
+    } catch (err: any) {
+      console.warn('⚠️ Failed syncing WhatsApp session to PostgreSQL:', err?.message || err);
+    } finally {
+      this.isSyncingDb = false;
     }
   }
 
@@ -59,29 +176,38 @@ class WhatsAppService {
     };
   }
 
-  public async connectOrGetQr(): Promise<WhatsAppServiceState> {
+  public async connectOrGetQr(forceFresh: boolean = false): Promise<WhatsAppServiceState> {
     if (this.status === 'connected') {
       return this.getState();
     }
 
-    // If QR is already ready and available, return it immediately
-    if (this.status === 'qr_ready' && this.qrCodeDataUrl) {
+    if (!this.dbRestoreAttempted && !this.hasSavedCredentials()) {
+      await this.restoreSessionFromDb();
+    }
+
+    // If QR is already ready and fresh refresh wasn't requested, return it immediately
+    if (!forceFresh && this.status === 'qr_ready' && this.qrCodeDataUrl) {
       return this.getState();
     }
 
-    // If not currently connecting, initiate fresh connection
-    if (!this.isConnecting || !this.sock) {
-      await this.startSocket(true);
+    // Initiate connection if requested or not currently connecting
+    if (forceFresh || !this.isConnecting || !this.sock) {
+      await this.startSocket(forceFresh || !this.hasSavedCredentials());
     }
 
-    // Wait up to 10 seconds for QR code generation
+    // Wait up to 12 seconds for QR code generation, connection open, or failure
     return new Promise<WhatsAppServiceState>((resolve) => {
       const timeout = setTimeout(() => {
         resolve(this.getState());
-      }, 10000);
+      }, 12000);
 
       const checkInterval = setInterval(() => {
-        if (this.qrCodeDataUrl || this.status === 'connected' || this.status === 'qr_ready') {
+        if (
+          this.qrCodeDataUrl ||
+          this.status === 'connected' ||
+          this.status === 'qr_ready' ||
+          (!this.isConnecting && this.status === 'disconnected' && this.lastError)
+        ) {
           clearInterval(checkInterval);
           clearTimeout(timeout);
           resolve(this.getState());
@@ -95,18 +221,25 @@ class WhatsAppService {
       return;
     }
 
-    // Clean up any dead or hanging previous socket
+    if (!this.dbRestoreAttempted && !this.hasSavedCredentials()) {
+      await this.restoreSessionFromDb();
+    }
+
+    // Clean up any dead or hanging previous socket (invalidate its seq first so its close event cannot clobber the new socket)
+    const mySeq = ++this.socketSeq;
     if (this.sock) {
-      try {
-        this.sock.end(undefined);
-      } catch (_) {}
+      const oldSock = this.sock;
       this.sock = null;
+      try {
+        oldSock.end(undefined);
+      } catch (_) {}
     }
 
     // If requesting fresh QR code and not currently connected, ensure clean session
     if (forceFresh && !this.hasSavedCredentials()) {
-      this.cleanupSession();
+      await this.cleanupSession();
     }
+    if (mySeq !== this.socketSeq) return;
 
     this.isConnecting = true;
     this.status = 'connecting';
@@ -116,16 +249,48 @@ class WhatsAppService {
     try {
       const { state, saveCreds } = await useMultiFileAuthState(this.sessionDir);
 
-      this.sock = makeWASocket({
+      // Mirror signal key writes to PostgreSQL as well
+      const origKeysSet = state.keys.set.bind(state.keys);
+      state.keys.set = async (data) => {
+        await origKeysSet(data);
+        this.scheduleDbSync();
+      };
+
+      // Fetch latest WhatsApp Web protocol version so WA servers do not reject handshake
+      let version: [number, number, number] | undefined;
+      try {
+        const waVer = await fetchLatestWaWebVersion();
+        if (waVer?.version) {
+          version = waVer.version;
+        }
+      } catch (_) {}
+      if (!version) {
+        try {
+          const bVer = await fetchLatestBaileysVersion();
+          if (bVer?.version) version = bVer.version;
+        } catch (_) {}
+      }
+
+      if (mySeq !== this.socketSeq) return;
+
+      const sock = makeWASocket({
         auth: state,
+        ...(version ? { version } : {}),
         logger: pino({ level: 'silent' }),
         printQRInTerminal: false,
-        browser: ['IPC Horeb Church Accounts', 'Chrome', '120.0.0']
+        browser: Browsers.ubuntu('Chrome'),
+        connectTimeoutMs: 30000
+      });
+      this.sock = sock;
+
+      sock.ev.on('creds.update', async () => {
+        if (mySeq !== this.socketSeq) return;
+        await saveCreds();
+        this.scheduleDbSync();
       });
 
-      this.sock.ev.on('creds.update', saveCreds);
-
-      this.sock.ev.on('connection.update', async (update: Partial<ConnectionState>) => {
+      sock.ev.on('connection.update', async (update: Partial<ConnectionState>) => {
+        if (mySeq !== this.socketSeq || this.sock !== sock) return;
         const { connection, lastDisconnect, qr } = update;
 
         if (qr) {
@@ -143,20 +308,26 @@ class WhatsAppService {
           this.isConnecting = false;
           const statusCode = (lastDisconnect?.error as any)?.output?.statusCode;
           const isLoggedOut = statusCode === DisconnectReason.loggedOut;
+          const isRestartRequired = statusCode === DisconnectReason.restartRequired;
           const isQrTimeout = statusCode === 408;
 
           console.log(`🔌 WhatsApp connection closed. StatusCode: ${statusCode}. LoggedOut: ${isLoggedOut}`);
 
-          if (isLoggedOut || isQrTimeout) {
+          if (isLoggedOut || (isQrTimeout && !this.hasSavedCredentials())) {
             this.status = 'disconnected';
             this.connectedPhone = null;
             this.connectedName = null;
             this.qrCodeDataUrl = null;
-            this.cleanupSession();
+            await this.cleanupSession();
+          } else if (isRestartRequired) {
+            this.status = 'connecting';
+            setTimeout(() => {
+              this.startSocket(false).catch((err) => console.error('Restart-required reconnect error:', err));
+            }, 500);
           } else {
             this.status = 'disconnected';
             this.lastError = lastDisconnect?.error ? String(lastDisconnect.error) : 'Connection closed';
-            // Only auto-reconnect if we were previously authenticated with a phone
+            // Auto-reconnect if we were previously authenticated with a phone
             if (this.hasSavedCredentials() && !isLoggedOut) {
               setTimeout(() => {
                 this.startSocket(false).catch((err) => console.error('Auto-reconnect error:', err));
@@ -171,12 +342,10 @@ class WhatsAppService {
 
           const rawUser = this.sock?.user;
           if (rawUser && rawUser.id) {
-            const rawDigits = rawUser.id.split(':')[0].split('@')[0];
-            this.connectedPhone = rawDigits.startsWith('91') && rawDigits.length === 12
-              ? `+91 ${rawDigits.slice(2)}`
-              : `+${rawDigits}`;
+            this.connectedPhone = this.formatPhoneDisplay(rawUser.id);
             this.connectedName = rawUser.name || 'Connected WhatsApp Account';
           }
+          await this.syncSessionToDb();
           console.log(`✅ WhatsApp successfully connected as ${this.connectedPhone}`);
         }
       });
@@ -193,6 +362,7 @@ class WhatsAppService {
   }
 
   public async logout(): Promise<void> {
+    this.socketSeq++;
     try {
       if (this.sock) {
         try {
@@ -209,11 +379,15 @@ class WhatsAppService {
       this.connectedName = null;
       this.lastError = null;
       this.isConnecting = false;
-      this.cleanupSession();
+      await this.cleanupSession();
     }
   }
 
-  private cleanupSession(): void {
+  private async cleanupSession(): Promise<void> {
+    if (this.dbSyncTimer) {
+      clearTimeout(this.dbSyncTimer);
+      this.dbSyncTimer = null;
+    }
     try {
       if (fs.existsSync(this.sessionDir)) {
         fs.rmSync(this.sessionDir, { recursive: true, force: true });
@@ -221,6 +395,14 @@ class WhatsAppService {
       }
     } catch (e) {
       console.error('Error cleaning up WhatsApp session directory:', e);
+    }
+    if (isPostgres()) {
+      try {
+        await this.ensureAuthTable();
+        await query('DELETE FROM whatsapp_auth_files');
+      } catch (e) {
+        console.warn('Error clearing WhatsApp auth files from DB:', e);
+      }
     }
   }
 

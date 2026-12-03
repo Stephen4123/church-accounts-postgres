@@ -19,7 +19,8 @@ router.all('/status', optionalAuth, async (req: Request, res: Response) => {
 // Initiates WhatsApp connection and generates QR code if needed
 router.all('/connect', optionalAuth, async (req: Request, res: Response) => {
   try {
-    const state = await whatsappService.connectOrGetQr();
+    const forceFresh = req.query.fresh === '1' || req.body?.fresh === true;
+    const state = await whatsappService.connectOrGetQr(forceFresh);
     return res.json({ success: true, ...state });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err?.message || 'Failed to start WhatsApp connection' });

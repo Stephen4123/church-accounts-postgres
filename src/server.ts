@@ -130,25 +130,33 @@ async function startServer() {
   try {
     await migrate();
     const listenPort = Number(PORT) || 5000;
-    app.listen(listenPort, '0.0.0.0', () => {
+    const onListen = () => {
       console.log(`====================================================`);
-      console.log(`🚀 IPC Horeb Church Accounts Portal running on http://0.0.0.0:${listenPort}`);
+      console.log(`🚀 IPC Horeb Church Accounts Portal running on http://localhost:${listenPort}`);
       console.log(`📁 Static files served from: ${publicPath}`);
       console.log(`🌐 Ready for Render Deployment with PostgreSQL`);
       console.log(`====================================================`);
 
-      // Only auto-restore WhatsApp Web service if previous authenticated session exists
-      setTimeout(() => {
-        if (whatsappService.hasSavedCredentials()) {
-          console.log('🔄 Restoring saved WhatsApp Web session...');
-          whatsappService.initialize().catch((err) => {
-            console.log('ℹ️ WhatsApp session restore notice:', err?.message);
-          });
-        } else {
-          console.log('ℹ️ WhatsApp service standby (scan QR in Settings -> WhatsApp to connect)');
+      // Restore WhatsApp Web session from PostgreSQL (if available) and auto-reconnect
+      setTimeout(async () => {
+        try {
+          await whatsappService.restoreSessionFromDb();
+          if (whatsappService.hasSavedCredentials()) {
+            console.log('🔄 Restoring saved WhatsApp Web session...');
+            await whatsappService.initialize();
+          } else {
+            console.log('ℹ️ WhatsApp service standby (scan QR in Settings -> WhatsApp to connect)');
+          }
+        } catch (err: any) {
+          console.log('ℹ️ WhatsApp session restore notice:', err?.message);
         }
       }, 1500);
-    });
+    };
+    if (process.platform === 'win32') {
+      app.listen(listenPort, onListen);
+    } else {
+      app.listen(listenPort, '0.0.0.0', onListen);
+    }
   } catch (err: any) {
     console.error('❌ Failed to start server:', err.message);
     process.exit(1);

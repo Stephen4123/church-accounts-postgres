@@ -152,10 +152,12 @@ async function loadWhatsAppSettingsStatus() {
   } else {
     // Disconnected
     if (dot) dot.style.background = '#94a3b8';
-    if (text) text.innerText = 'Not Connected';
+    if (text) text.innerText = res.lastError ? 'Connection Error' : 'Not Connected';
     if (qrPlaceholder) {
       qrPlaceholder.style.display = 'block';
-      qrPlaceholder.innerHTML = '<div style="font-size:2.2rem;margin-bottom:8px;">📷</div>Click <strong>"Connect WhatsApp"</strong> below to generate a QR Code.';
+      qrPlaceholder.innerHTML = res.lastError
+        ? `<div style="font-size:2rem;margin-bottom:8px;">⚠️</div><div style="color:#dc2626;font-weight:700;margin-bottom:4px;">Unable to generate QR</div><div style="font-size:0.78rem;color:#64748b;">${res.lastError}</div>`
+        : '<div style="font-size:2.2rem;margin-bottom:8px;">📷</div>Click <strong>"Connect WhatsApp"</strong> below to generate a QR Code.';
     }
     if (qrImg) {
       qrImg.src = '';
@@ -195,7 +197,7 @@ async function triggerWhatsAppConnect() {
   if (text) text.innerText = 'Generating QR Code...';
 
   try {
-    const data = await safeFetchJson('/api/whatsapp/connect', { method: 'POST' });
+    const data = await safeFetchJson('/api/whatsapp/connect?fresh=1', { method: 'POST' });
     if (data && data.qrCodeDataUrl) {
       if (qrImg) {
         qrImg.src = data.qrCodeDataUrl;
@@ -204,6 +206,17 @@ async function triggerWhatsAppConnect() {
       if (qrPlaceholder) qrPlaceholder.style.display = 'none';
       if (dot) dot.style.background = '#f59e0b';
       if (text) text.innerText = 'Scan QR Code with Phone';
+    } else if (data && data.status === 'connected') {
+      loadWhatsAppSettingsStatus();
+      return;
+    } else if (data && data.status === 'disconnected' && data.lastError) {
+      if (dot) dot.style.background = '#ef4444';
+      if (text) text.innerText = 'Connection Error';
+      if (qrPlaceholder) {
+        qrPlaceholder.style.display = 'block';
+        qrPlaceholder.innerHTML = `<div style="font-size:2rem;margin-bottom:8px;">⚠️</div><div style="color:#dc2626;font-weight:700;margin-bottom:4px;">QR Generation Failed</div><div style="font-size:0.78rem;color:#64748b;">${data.lastError}</div>`;
+      }
+      return;
     }
     if (!waPollInterval) {
       waPollInterval = setInterval(loadWhatsAppSettingsStatus, 2500);

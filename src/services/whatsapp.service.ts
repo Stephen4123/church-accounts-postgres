@@ -128,24 +128,29 @@ class WhatsAppService {
     this.isSyncingDb = true;
     try {
       await this.ensureAuthTable();
-      const files = fs.readdirSync(this.sessionDir).filter((f) => {
-        const full = path.join(this.sessionDir, f);
-        return fs.statSync(full).isFile();
-      });
+      const entries = fs.readdirSync(this.sessionDir);
+      const syncedFiles: string[] = [];
 
-      for (const fileName of files) {
-        const content = fs.readFileSync(path.join(this.sessionDir, fileName), 'utf8');
-        await query(
-          `INSERT INTO whatsapp_auth_files (file_name, content, updated_at)
-           VALUES ($1, $2, CURRENT_TIMESTAMP)
-           ON CONFLICT (file_name) DO UPDATE
-           SET content = EXCLUDED.content, updated_at = CURRENT_TIMESTAMP`,
-          [fileName, content]
-        );
+      for (const fileName of entries) {
+        const full = path.join(this.sessionDir, fileName);
+        try {
+          if (!fs.existsSync(full) || !fs.statSync(full).isFile()) continue;
+          const content = fs.readFileSync(full, 'utf8');
+          await query(
+            `INSERT INTO whatsapp_auth_files (file_name, content, updated_at)
+             VALUES ($1, $2, CURRENT_TIMESTAMP)
+             ON CONFLICT (file_name) DO UPDATE
+             SET content = EXCLUDED.content, updated_at = CURRENT_TIMESTAMP`,
+            [fileName, content]
+          );
+          syncedFiles.push(fileName);
+        } catch (_) {
+          // Ignore transient file deletions (e.g. Baileys rotating tctoken files)
+        }
       }
 
-      if (files.length > 0) {
-        await query('DELETE FROM whatsapp_auth_files WHERE NOT (file_name = ANY($1::text[]))', [files]);
+      if (syncedFiles.length > 0) {
+        await query('DELETE FROM whatsapp_auth_files WHERE NOT (file_name = ANY($1::text[]))', [syncedFiles]);
       }
     } catch (err: any) {
       console.warn('⚠️ Failed syncing WhatsApp session to PostgreSQL:', err?.message || err);
@@ -235,8 +240,10 @@ class WhatsAppService {
       } catch (_) {}
     }
 
-    // If requesting fresh QR code and not currently connected, ensure clean session
-    if (forceFresh && !this.hasSavedCredentials()) {
+    // If user explicitly asked for a fresh QR while disconnected, clear any stale/conflicted saved session
+    if (forceFresh) {
+      this.connectedPhone = null;
+      this.connectedName = null;
       await this.cleanupSession();
     }
     if (mySeq !== this.socketSeq) return;
@@ -260,7 +267,7 @@ class WhatsAppService {
       let version: [number, number, number] | undefined;
       try {
         const waVer = await fetchLatestWaWebVersion();
-        if (waVer?.version) {
+        if (waVer?.version && waVer.isLatest) {
           version = waVer.version;
         }
       } catch (_) {}
@@ -309,6 +316,7 @@ class WhatsAppService {
           const statusCode = (lastDisconnect?.error as any)?.output?.statusCode;
           const isLoggedOut = statusCode === DisconnectReason.loggedOut;
           const isRestartRequired = statusCode === DisconnectReason.restartRequired;
+          const isReplaced = statusCode === DisconnectReason.connectionReplaced;
           const isQrTimeout = statusCode === 408;
 
           console.log(`🔌 WhatsApp connection closed. StatusCode: ${statusCode}. LoggedOut: ${isLoggedOut}`);
@@ -326,9 +334,10 @@ class WhatsAppService {
             }, 500);
           } else {
             this.status = 'disconnected';
-            this.lastError = lastDisconnect?.error ? String(lastDisconnect.error) : 'Connection closed';
-            // Auto-reconnect if we were previously authenticated with a phone
-            if (this.hasSavedCredentials() && !isLoggedOut) {
+            const errStr = lastDisconnect?.error ? String(lastDisconnect.error) : 'Connection closed';
+            this.lastError = statusCode ? `${errStr} (code: ${statusCode})` : errStr;
+            // Auto-reconnect on transient drops (not on 440 stream conflict or 405 client error)
+            if (this.hasSavedCredentials() && !isLoggedOut && !isReplaced && statusCode !== 405) {
               setTimeout(() => {
                 this.startSocket(false).catch((err) => console.error('Auto-reconnect error:', err));
               }, 4000);
